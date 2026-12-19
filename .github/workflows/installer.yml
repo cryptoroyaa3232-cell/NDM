@@ -1,0 +1,110 @@
+name: Windows installer
+
+# Builds the Windows installer and uploads it directly to the GitHub Release.
+# Called by Build (push / manual run) and by Release (tags).
+on:
+  workflow_call:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  installer:
+    name: Build installer
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - name: Compute version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then v="${GITHUB_REF_NAME#v}"; else v="dev-${GITHUB_SHA::7}"; fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+      - name: Bundle yt-dlp (pinned and hash-checked)
+        shell: bash
+        run: scripts/fetch-ytdlp.sh windows-x64 apps/desktop/src-tauri/resources
+      - name: Bundle Deno (pinned and hash-checked; YouTube needs it)
+        shell: bash
+        run: scripts/fetch-deno.sh apps/desktop/src-tauri/resources
+      - name: Bundle FFmpeg (LGPL build, checksum-verified)
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/BtbN/FFmpeg-Builds/releases/download/latest"
+          archive="ffmpeg-master-latest-win64-lgpl.zip"
+          curl --fail --location --silent --show-error -o ffmpeg.zip "$base/$archive"
+          curl --fail --location --silent --show-error -o checksums.sha256 "$base/checksums.sha256"
+          want="$(grep " $archive$" checksums.sha256 | cut -d' ' -f1)"
+          got="$(sha256sum ffmpeg.zip | cut -d' ' -f1)"
+          [ -n "$want" ] && [ "$want" = "$got" ] || { echo "FFmpeg checksum mismatch ($want vs $got)"; exit 1; }
+          echo "FFmpeg zip sha256: $got" >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p ffmpeg-unpacked
+          zip_win="$(cygpath -w ffmpeg.zip)"
+          extract_win="$(cygpath -w ffmpeg-unpacked)"
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \
+            "Expand-Archive -LiteralPath '$zip_win' -DestinationPath '$extract_win' -Force"
+          d="$(find ffmpeg-unpacked -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          test -n "$d" || { echo "FFmpeg archive did not contain its expected root folder"; exit 1; }
+          cp "$d/bin/ffmpeg.exe" "$d/bin/ffprobe.exe" apps/desktop/src-tauri/resources/
+          cp "$d/LICENSE.txt" apps/desktop/src-tauri/resources/FFmpeg-LICENSE.txt
+          echo "FFmpeg (LGPL build) from https://github.com/BtbN/FFmpeg-Builds, source: https://ffmpeg.org" > apps/desktop/src-tauri/resources/FFmpeg-NOTICE.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Every tool is in the installer (build fails otherwise)
+        shell: bash
+        run: |
+          for f in ffmpeg.exe ffprobe.exe yt-dlp.exe deno.exe; do
+            test -s "apps/desktop/src-tauri/resources/$f" || { echo "missing bundled tool: $f"; exit 1; }
+          done
+          ls -la apps/desktop/src-tauri/resources
+      - name: Browser extension (Chrome/Edge and Firefox packages)
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd extensions/browser && node --test && node build.mjs)
+          cp extensions/browser/dist/nova-extension-chrome.zip extensions/browser/dist/nova-extension-firefox.zip apps/desktop/src-tauri/resources/
+      - name: Native messaging host (nova-host.exe)
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p nova-native-host
+          cp target/release/nova-host.exe apps/desktop/src-tauri/resources/
+      # The npm package ships the ready-made Tauri CLI; compiling it from source took over 20 minutes.
+      - name: Build installer
+        shell: bash
+        working-directory: apps/desktop/src-tauri
+        run: npx --yes "@tauri-apps/cli@^2" build --bundles nsis
+      - name: Collect
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp apps/desktop/src-tauri/target/release/bundle/nsis/*.exe "dist/Nova-${VERSION}-windows-x64-setup.exe"
+          if [ -f extensions/browser/dist/nova-extension-chrome.zip ]; then
+            cp extensions/browser/dist/nova-extension-chrome.zip "dist/Nova-${VERSION}-extension-chrome-edge.zip"
+            cp extensions/browser/dist/nova-extension-firefox.zip "dist/Nova-${VERSION}-extension-firefox.zip"
+          fi
+          ls -lh dist
+      - name: Publish Windows build to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('build-{0}', github.run_number) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('Build {0} ({1})', github.run_number, github.sha) }}
+          target_commitish: ${{ github.sha }}
+          draft: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+          files: dist/*
+          fail_on_unmatched_files: true
+          body: |
+            Build from commit ${{ github.sha }}.
+            Windows installer and Android APK are attached as they complete.

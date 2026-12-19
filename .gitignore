@@ -1,0 +1,10 @@
+/target
+/dist
+*.nova-part
+*.nova-state
+*.nova-work/
+.idea/
+.vscode/
+*.iml
+local.properties
+**/target

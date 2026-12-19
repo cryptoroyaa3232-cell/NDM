@@ -1,0 +1,56 @@
+{
+  "extName": {
+    "message": "مدیر دانلود Nova"
+  },
+  "extDesc": {
+    "message": "دانلودها و ویدیوهای مرورگر را به برنامه‌ی Nova می‌فرستد."
+  },
+  "menuLink": {
+    "message": "دانلود با Nova"
+  },
+  "menuMedia": {
+    "message": "دانلود این رسانه با Nova"
+  },
+  "menuPage": {
+    "message": "ارسال این صفحه به Nova (سایت‌های ویدیو)"
+  },
+  "menuAll": {
+    "message": "دانلود همه‌ی لینک‌های این صفحه با Nova"
+  },
+  "popupCapture": {
+    "message": "گرفتن دانلودها"
+  },
+  "statusOk": {
+    "message": "به Nova وصل است."
+  },
+  "statusAppClosed": {
+    "message": "وصل است. Nova در صورت نیاز خودش باز می‌شود."
+  },
+  "statusNoHost": {
+    "message": "Nova نصب نیست یا برای این مرورگر ثبت نشده است. در Nova به تنظیمات ← مرورگر بروید و «تعمیر» را بزنید."
+  },
+  "grantAccess": {
+    "message": "اجازه‌ی دسترسی به وب‌سایت‌ها (برای کوکی و تشخیص ویدیو لازم است)"
+  },
+  "sendPage": {
+    "message": "ارسال این صفحه به Nova"
+  },
+  "mediaTitle": {
+    "message": "شناسایی‌شده در این صفحه"
+  },
+  "mediaNone": {
+    "message": "هنوز ویدیو یا صدایی شناسایی نشده است."
+  },
+  "download": {
+    "message": "دانلود"
+  },
+  "sent": {
+    "message": "ارسال شد"
+  },
+  "failed": {
+    "message": "ناموفق"
+  },
+  "rulesHint": {
+    "message": "نوع فایل‌ها، حداقل حجم و سایت‌های مستثنا در Nova ← تنظیمات ← مرورگر تعیین می‌شوند."
+  }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "nova-testkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Test helpers: a Range-capable directory HTTP server and ffmpeg fixtures"
+
+[lints]
+workspace = true

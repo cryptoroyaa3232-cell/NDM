@@ -1,0 +1,11 @@
+{
+  "name": "nova-browser-extension",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "description": "Chrome / Edge / Firefox extension for the Nova download manager",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test"
+  }
+}

@@ -1,0 +1,188 @@
+//! The official Google Gemini REST API (generativelanguage.googleapis.com, v1beta). The key travels only in the
+//! `x-goog-api-key` header, never in a URL, and every request is HTTPS.
+
+use crate::error::{AiError, AiStatus, from_http, from_transport};
+use crate::redact::scrub;
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+pub const DEFAULT_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
+const TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ModelInfo {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Content {
+    /// "user" or "model".
+    pub role: &'static str,
+    pub text: String,
+}
+
+/// Gives the app's current HTTP client (it is replaced when proxy or timeout settings change).
+pub type ClientSource = std::sync::Arc<dyn Fn() -> reqwest::Client + Send + Sync>;
+
+#[derive(Clone)]
+pub struct Gemini {
+    client: ClientSource,
+    base: String,
+}
+
+/// A key that cannot be sent as a header value is wrong before any request is made.
+fn check_key(key: &str) -> Result<(), AiError> {
+    let k = key.trim();
+    if k.len() < 8 || k.len() > 300 || k.chars().any(|c| c.is_whitespace() || c.is_control() || !c.is_ascii()) {
+        return Err(AiError::new(AiStatus::InvalidKey, "the key does not look like a Google API key"));
+    }
+    Ok(())
+}
+
+fn check_model(model: &str) -> Result<(), AiError> {
+    let ok = !model.is_empty() && model.len() < 80 && model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if ok { Ok(()) } else { Err(AiError::new(AiStatus::ModelUnavailable, "the model name is not valid")) }
+}
+
+impl Gemini {
+    pub fn new(client: ClientSource, base: Option<String>) -> Self {
+        Self { client, base: base.unwrap_or_else(|| DEFAULT_BASE.to_string()).trim_end_matches('/').to_string() }
+    }
+
+    async fn send(&self, req: reqwest::RequestBuilder, key: &str, cancel: &CancellationToken) -> Result<(u16, String), AiError> {
+        let fut = async {
+            let resp = req.header("x-goog-api-key", key.trim()).timeout(TIMEOUT).send().await.map_err(|e| from_transport(&e))?;
+            let code = resp.status().as_u16();
+            let body = resp.text().await.map_err(|e| from_transport(&e))?;
+            Ok::<_, AiError>((code, body))
+        };
+        tokio::select! {
+            r = fut => r,
+            () = cancel.cancelled() => Err(AiError::new(AiStatus::Cancelled, "stopped")),
+        }
+    }
+
+    /// The models this key can use for text generation (names come from Google, so new ones appear by themselves).
+    pub async fn list_models(&self, key: &str, cancel: &CancellationToken) -> Result<Vec<ModelInfo>, AiError> {
+        check_key(key)?;
+        let (code, body) = self.send((self.client)().get(format!("{}/models?pageSize=200", self.base)), key, cancel).await?;
+        if code != 200 {
+            let mut e = from_http(code, &body);
+            e.message = scrub(&e.message, key);
+            return Err(e);
+        }
+        let v: Value = serde_json::from_str(&body).map_err(|_| AiError::new(AiStatus::BadAnswer, "the model list could not be read"))?;
+        let mut out: Vec<ModelInfo> = v["models"]
+            .as_array()
+            .map(|a| a.iter().filter_map(model_from).collect())
+            .unwrap_or_default();
+        out.sort_by(|a, b| b.id.cmp(&a.id));
+        Ok(out)
+    }
+
+    /// One `generateContent` call. With a `schema` the answer is JSON of that shape.
+    pub async fn generate(
+        &self,
+        key: &str,
+        model: &str,
+        system: &str,
+        contents: &[Content],
+        schema: Option<Value>,
+        cancel: &CancellationToken,
+    ) -> Result<String, AiError> {
+        check_key(key)?;
+        check_model(model)?;
+        let mut body = json!({
+            "systemInstruction": { "parts": [{ "text": system }] },
+            "contents": contents.iter().map(|c| json!({ "role": c.role, "parts": [{ "text": c.text }] })).collect::<Vec<_>>(),
+            "generationConfig": { "temperature": 0.4 },
+        });
+        if let Some(s) = schema {
+            body["generationConfig"]["responseMimeType"] = json!("application/json");
+            body["generationConfig"]["responseSchema"] = s;
+        }
+        let bytes = serde_json::to_vec(&body).map_err(|_| AiError::new(AiStatus::BadRequest, "the request could not be built"))?;
+        let url = format!("{}/models/{}:generateContent", self.base, model);
+        let req = (self.client)().post(url).header("content-type", "application/json").body(bytes);
+        let (code, text) = self.send(req, key, cancel).await?;
+        if code != 200 {
+            let mut e = from_http(code, &text);
+            e.message = scrub(&e.message, key);
+            return Err(e);
+        }
+        answer_text(&text)
+    }
+}
+
+fn model_from(m: &Value) -> Option<ModelInfo> {
+    let name = m["name"].as_str()?;
+    let id = name.strip_prefix("models/").unwrap_or(name);
+    let can = m["supportedGenerationMethods"].as_array()?.iter().any(|x| x == "generateContent");
+    let lower = id.to_ascii_lowercase();
+    let text_model = lower.starts_with("gemini") && !["tts", "image", "embedding", "live", "audio", "robotics", "computer-use"].iter().any(|w| lower.contains(w));
+    (can && text_model).then(|| ModelInfo { id: id.to_string(), name: m["displayName"].as_str().unwrap_or(id).to_string() })
+}
+
+/// The text of the first answer; a blocked prompt or an empty answer is reported, not hidden.
+fn answer_text(body: &str) -> Result<String, AiError> {
+    let v: Value = serde_json::from_str(body).map_err(|_| AiError::new(AiStatus::BadAnswer, "the answer could not be read"))?;
+    if let Some(reason) = v["promptFeedback"]["blockReason"].as_str() {
+        return Err(AiError::new(AiStatus::BadAnswer, format!("the request was blocked ({reason})")));
+    }
+    let parts = v["candidates"][0]["content"]["parts"].as_array();
+    let text: String = parts.map(|p| p.iter().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().join("")).unwrap_or_default();
+    if text.trim().is_empty() {
+        return Err(AiError::new(AiStatus::BadAnswer, "the model returned no text"));
+    }
+    Ok(text)
+}
+
+/// The model to preselect: the newest "flash" model (fast and cheap), else the first one.
+pub fn pick_default(models: &[ModelInfo]) -> Option<String> {
+    fn version(id: &str) -> Vec<u32> {
+        id.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect()
+    }
+    let plain = |m: &&ModelInfo| {
+        let l = m.id.to_ascii_lowercase();
+        l.contains("flash") && !["lite", "preview", "exp", "thinking", "8b"].iter().any(|w| l.contains(w))
+    };
+    models.iter().filter(plain).max_by_key(|m| version(&m.id)).or_else(|| models.first()).map(|m| m.id.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn m(id: &str) -> ModelInfo {
+        ModelInfo { id: id.into(), name: id.into() }
+    }
+
+    #[test]
+    fn the_newest_plain_flash_model_is_preselected() {
+        let list = [m("gemini-2.5-pro"), m("gemini-2.5-flash"), m("gemini-3.5-flash"), m("gemini-3.5-flash-lite"), m("gemini-3.6-flash-preview")];
+        assert_eq!(pick_default(&list).as_deref(), Some("gemini-3.5-flash"));
+        assert_eq!(pick_default(&[m("gemini-2.5-pro")]).as_deref(), Some("gemini-2.5-pro"));
+        assert_eq!(pick_default(&[]), None);
+    }
+
+    #[test]
+    fn keys_and_models_are_checked_before_any_request() {
+        assert!(check_key("AIzaSyD-abcdefghijklmnopqrstuvwxyz012345").is_ok());
+        assert!(check_key("short").is_err());
+        assert!(check_key("has space in the key 1234567890").is_err());
+        assert!(check_key("کلید-فارسی-1234567890").is_err());
+        assert!(check_model("gemini-3.5-flash").is_ok());
+        assert!(check_model("../etc/passwd").is_err());
+        assert!(check_model("a/b:generateContent").is_err());
+    }
+
+    #[test]
+    fn a_blocked_or_empty_answer_is_an_error() {
+        assert_eq!(answer_text(r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#).unwrap_err().status, AiStatus::BadAnswer);
+        assert!(answer_text(r#"{"candidates":[{"content":{"parts":[]}}]}"#).is_err());
+        assert_eq!(answer_text(r#"{"candidates":[{"content":{"parts":[{"text":"hi "},{"text":"there"}]}}]}"#).unwrap(), "hi there");
+    }
+}

@@ -1,0 +1,55 @@
+name: Build exe + apk
+
+# Builds the Windows installer and Android APK, publishing both directly to one
+# GitHub pre-release. This avoids the Actions artifact-storage quota entirely.
+on:
+  push:
+    branches:
+      - main
+      - fix/build-pipeline-release
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows .exe
+    uses: ./.github/workflows/installer.yml
+
+  android:
+    name: Android .apk
+    # Serialize release uploads: Windows creates the release first; Android adds
+    # its APK afterwards. Android still runs if Windows fails and can create it.
+    needs: [windows]
+    if: ${{ always() }}
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+
+  publish:
+    name: Build result summary
+    needs: [windows, android]
+    if: ${{ always() && (needs.windows.result == 'success' || needs.android.result == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Summarize platform builds
+        env:
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+          ANDROID_RESULT: ${{ needs.android.result }}
+          BUILD_TAG: build-${{ github.run_number }}
+        run: |
+          {
+            echo "## Build results"
+            echo
+            echo "- Windows installer: **$WINDOWS_RESULT**"
+            echo "- Android APK: **$ANDROID_RESULT**"
+            echo
+            echo "Release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/$BUILD_TAG"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$WINDOWS_RESULT" != "success" ] && [ "$ANDROID_RESULT" != "success" ]; then
+            exit 1
+          fi

@@ -1,0 +1,25 @@
+[package]
+name = "nova-site-grabber"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Nova: walks a web site (a spider) and lists the files it links to, politely and within limits"
+
+[dependencies]
+nova-download-core = { path = "../download-core" }
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+tokio = { version = "1", features = ["time", "sync", "macros", "rt"] }
+tokio-util = "0.7"
+url = "2"
+
+[dev-dependencies]
+nova-testkit = { path = "../testkit" }
+tempfile = "3"
+tokio = { version = "1", features = ["time", "sync", "macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

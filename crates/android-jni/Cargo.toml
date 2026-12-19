@@ -1,0 +1,27 @@
+[package]
+name = "nova-android-jni"
+description = "JNI bridge between the Nova Android app (Kotlin) and the Rust download core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "nova_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Bundled certificate authorities: the system verifier on Android needs Java-side set-up.
+nova-download-core = { path = "../download-core", features = ["bundled-roots"] }
+nova-app-core = { path = "../app-core" }
+jni = "0.21"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+
+[dev-dependencies]
+nova-testkit = { path = "../testkit" }
+tempfile = "3"
+
+[lints]
+workspace = true

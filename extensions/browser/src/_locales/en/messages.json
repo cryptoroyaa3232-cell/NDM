@@ -1,0 +1,56 @@
+{
+  "extName": {
+    "message": "Nova Download Manager"
+  },
+  "extDesc": {
+    "message": "Sends downloads and videos from the browser to the Nova download manager."
+  },
+  "menuLink": {
+    "message": "Download with Nova"
+  },
+  "menuMedia": {
+    "message": "Download this media with Nova"
+  },
+  "menuPage": {
+    "message": "Send this page to Nova (video sites)"
+  },
+  "menuAll": {
+    "message": "Download all links on this page with Nova"
+  },
+  "popupCapture": {
+    "message": "Capture downloads"
+  },
+  "statusOk": {
+    "message": "Connected to Nova."
+  },
+  "statusAppClosed": {
+    "message": "Connected. Nova will start when needed."
+  },
+  "statusNoHost": {
+    "message": "Nova is not installed or not registered for this browser. Open Nova → Settings → Browser and press Repair."
+  },
+  "grantAccess": {
+    "message": "Allow access to websites (needed for cookies and video detection)"
+  },
+  "sendPage": {
+    "message": "Send this page to Nova"
+  },
+  "mediaTitle": {
+    "message": "Detected on this page"
+  },
+  "mediaNone": {
+    "message": "No video or audio detected yet."
+  },
+  "download": {
+    "message": "Download"
+  },
+  "sent": {
+    "message": "Sent"
+  },
+  "failed": {
+    "message": "Failed"
+  },
+  "rulesHint": {
+    "message": "File types, minimum size and excluded sites are set in Nova → Settings → Browser."
+  }
+}

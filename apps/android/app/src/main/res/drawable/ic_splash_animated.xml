@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@drawable/ic_splash_glyph">
+    <target android:name="n" android:animation="@animator/splash_draw" />
+    <target android:name="head" android:animation="@animator/splash_head" />
+</animated-vector>

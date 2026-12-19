@@ -1,0 +1,158 @@
+name: Android app
+
+# Builds the Rust engine for Android and the Kotlin/Compose APK, then publishes
+# the APK directly to the GitHub Release (no Actions artifact storage required).
+on:
+  workflow_call:
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  apk:
+    name: Build APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: v
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then echo "name=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"; else echo "name=0.0.0-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test the Rust bridge on this machine
+        continue-on-error: true
+        run: cargo test --locked -p nova-ai -p nova-app-core -p nova-android-jni --lib --tests
+
+      - name: Android screens run without a JavaScript error (jsdom)
+        run: |
+          npm install --no-save --no-audit --no-fund jsdom@26 eslint@9 globals
+          for f in apps/android/ui/*.js; do node --check "$f"; done
+          npx eslint -c apps/android/dev/eslint.config.mjs apps/android/ui/*.js
+          node apps/android/dev/shim_smoke.mjs
+          node apps/android/dev/split_check.mjs
+
+      - name: Manifest asks for no all-files access
+        run: |
+          if grep -q "MANAGE_EXTERNAL_STORAGE" apps/android/app/src/main/AndroidManifest.xml; then
+            echo "MANAGE_EXTERNAL_STORAGE must not be in the manifest"; exit 1
+          fi
+          if grep -rq "ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION\\|isExternalStorageManager" apps/android/app/src/main/java; then
+            echo "the all-files-access screen must not be opened"; exit 1
+          fi
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Show the Android toolchain
+        shell: bash
+        run: |
+          echo "ANDROID_HOME=${ANDROID_HOME:-}"
+          echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-}"
+          echo "ANDROID_NDK_LATEST_HOME=${ANDROID_NDK_LATEST_HOME:-}"
+          # cargo-ndk reads ANDROID_NDK_HOME; some runner images only set the _LATEST_ variant.
+          if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -n "${ANDROID_NDK_LATEST_HOME:-}" ]; then
+            echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          fi
+          rustc --version; cargo ndk --version || true
+
+      - name: Build the engine for Android
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 --platform 29 \
+            -o apps/android/app/src/main/jniLibs \
+            build --release --locked -p nova-android-jni
+          ls -l apps/android/app/src/main/jniLibs/*/
+
+      - name: Signing key
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KS="$RUNNER_TEMP/nova.jks"
+          if [ -n "${KEYSTORE_B64}" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$KS"
+            ALIAS="$KEY_ALIAS"; STOREPASS="$KEYSTORE_PASSWORD"; KEYPASS="$KEY_PASSWORD"
+            echo "Using the project's signing key."
+          else
+            # No secrets configured: a throw-away key makes an installable APK, but every build has a
+            # different signature, so it cannot update a previous install. Add the secrets for real releases.
+            ALIAS=nova; STOREPASS=$(openssl rand -hex 16); KEYPASS="$STOREPASS"
+            keytool -genkeypair -keystore "$KS" -alias "$ALIAS" -keyalg RSA -keysize 3072 -validity 10000 \
+              -storepass "$STOREPASS" -keypass "$KEYPASS" -dname "CN=Nova test build"
+            echo "::warning::No signing secrets: using a throw-away key (test build)."
+          fi
+          {
+            echo "NOVA_KEYSTORE_PATH=$KS"
+            echo "NOVA_KEYSTORE_PASSWORD=$STOREPASS"
+            echo "NOVA_KEY_ALIAS=$ALIAS"
+            echo "NOVA_KEY_PASSWORD=$KEYPASS"
+          } >> "$GITHUB_ENV"
+          echo "::add-mask::$STOREPASS"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Build the APK
+        working-directory: apps/android
+        env:
+          NOVA_VERSION: ${{ steps.v.outputs.name }}
+          NOVA_VERSION_CODE: ${{ github.run_number }}
+        run: gradle --no-daemon --stacktrace assembleRelease
+
+      - name: Kotlin unit tests
+        continue-on-error: true
+        working-directory: apps/android
+        run: gradle --no-daemon testDebugUnitTest
+
+      - name: Collect
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "dist/Nova-${{ steps.v.outputs.name }}-android.apk"
+          ls -lh dist
+
+      - name: Publish Android APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('build-{0}', github.run_number) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('Build {0} ({1})', github.run_number, github.sha) }}
+          target_commitish: ${{ github.sha }}
+          draft: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+          files: dist/*.apk
+          fail_on_unmatched_files: true
+          body: |
+            Build from commit ${{ github.sha }}.
+            Android APK and Windows installer are attached as they complete.

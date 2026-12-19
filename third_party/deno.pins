@@ -1,0 +1,6 @@
+# Deno runtime bundled with the Windows installer (yt-dlp needs it to solve YouTube's challenges).
+# The hash was computed from the downloaded archive and matches the .sha256sum that Deno publishes next to it.
+# To update: download the new deno-x86_64-pc-windows-msvc.zip, put its SHA-256 here, and let CI verify it.
+# The asset is fetched from "latest/download" only while it still has this hash; otherwise the build fails
+# and the pin has to be raised on purpose.
+SHA256_WINDOWS_X64=efdeb5d780faba02b4af2dddaaae6b360c188f97f0e43774df56e0240b7aeade

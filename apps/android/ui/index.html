@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="fa" dir="rtl" data-theme="light" data-platform="android">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="color-scheme" content="light dark">
+  <title>Nova</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-qcircle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v7M8.8 11.2 12 14.4l3.2-3.2"/><path d="M12 3.2V2"/></symbol>
+    <symbol id="i-checkc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 3 3 5-6"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 5h16l-6.2 7.3V19l-3.6-1.8v-4.9z"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m14.5 5.5-6 6.5 6 6.5"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+    <symbol id="i-pausef" viewBox="0 0 24 24"><rect x="6.5" y="4.5" width="4" height="15" rx="1.4"/><rect x="13.5" y="4.5" width="4" height="15" rx="1.4"/></symbol>
+    <symbol id="i-playf" viewBox="0 0 24 24"><path d="m7.5 4.8 11.5 7.2-11.5 7.2z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
+    <symbol id="i-trashok" viewBox="0 0 24 24"><path d="M4 7h16M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/><path d="m9.5 14.2 2 2 3.5-4"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+    <symbol id="i-paste" viewBox="0 0 24 24"><rect x="5" y="4.5" width="14" height="16.5" rx="2.5"/><path d="M9 4.5V4a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 4v.5M9 12h6M9 16h4"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9.5 5 2.5-5 2.5z"/></symbol>
+    <symbol id="i-audio" viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2.5"/><circle cx="17" cy="16" r="2.5"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M10 6h2M10 9h2M10 12h2"/><rect x="9.5" y="14" width="3" height="4" rx="1"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></symbol>
+    <symbol id="i-app" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2.5"/><path d="M8 21h8M12 17v4"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></symbol>
+    <symbol id="i-net" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="2.5"/><circle cx="5.5" cy="18" r="2.5"/><circle cx="18.5" cy="18" r="2.5"/><path d="M12 8v4M12 12l-5 4M12 12l5 4"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+    <symbol id="i-retry" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 2.3 5.7M4 19v-5h5"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18c1.4 0 2-1 1.6-2.1-.5-1.3.4-2.4 1.7-2.4H17a4 4 0 0 0 4-4c0-5-4-9.5-9-9.5z"/><path d="M7.5 11h.01M10 7.5h.01M14.5 7.5h.01"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5.5c0 4.3 2.9 7.9 7 9.5 4.1-1.6 7-5.2 7-9.5V6z"/><path d="m9 12 2.2 2.2L15.5 10"/></symbol>
+    <symbol id="i-speed" viewBox="0 0 24 24"><path d="M4 17a8 8 0 1 1 16 0"/><path d="m12 17 4-5.5"/><path d="M12 6.2v1.3M6.3 9l1 .8M17.7 9l-1 .8"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5h13L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v11M7.5 10 12 14.5 16.5 10"/><path d="M4 14v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 1 1 12 0v6l1.5 2h-15z"/><path d="M10 21a2 2 0 0 0 4 0"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/></symbol>
+    </defs>
+  </svg>
+
+  <div id="splash" class="splash" aria-hidden="true">
+    <svg viewBox="0 0 108 108">
+      <defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1c9a43"/><stop offset="1" stop-color="#60d676"/></linearGradient></defs>
+      <rect width="108" height="108" rx="24" fill="url(#sg)"/>
+      <path class="sp-n" d="M31,77 L31,31 L67,66 M67,31 L67,68" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+      <path class="sp-head" d="M54.5,63 L79.5,63 L67,78 Z" fill="#fff" stroke="#fff" stroke-width="3.2" stroke-linejoin="round"/>
+    </svg>
+    <div class="sp-name">Nova download manager</div>
+    <div class="sp-sub">NDM</div>
+  </div>
+
+  <div id="app" class="app">
+    <!-- Title, live count, search and category filter. Replaced by the selection bar while cards are selected. -->
+    <header id="head" class="head">
+      <div class="titles"><h1 id="title" class="title"></h1><div id="sub" class="sub"></div></div>
+      <div class="head-actions">
+        <button id="btn-ai" class="round" type="button" data-label="ai_title"><svg class="i"><use href="#i-sparkle"/></svg></button>
+        <button id="btn-search" class="round" type="button" data-label="search"><svg class="i"><use href="#i-search"/></svg></button>
+        <button id="btn-filter" class="round" type="button" data-label="filter"><svg class="i"><use href="#i-filter"/></svg></button>
+      </div>
+    </header>
+    <header id="selbar" class="head selbar" hidden>
+      <button id="sel-close" class="round" type="button" data-label="cancel"><svg class="i"><use href="#i-x"/></svg></button>
+      <div id="sel-count" class="sel-count"></div>
+      <div class="head-actions">
+        <button id="sel-all" class="round" type="button" data-label="select_all"><svg class="i"><use href="#i-list"/></svg></button>
+        <button id="sel-toggle" class="round" type="button" data-label="a_pause"><svg class="i"><use href="#i-pausef"/></svg></button>
+        <button id="sel-delete" class="round danger" type="button" data-label="a_delete"><svg class="i"><use href="#i-trash"/></svg></button>
+        <button id="sel-more" class="round" type="button" data-label="more"><svg class="i"><use href="#i-menu"/></svg></button>
+      </div>
+    </header>
+    <div id="searchbar" class="searchbar" hidden>
+      <svg class="i"><use href="#i-search"/></svg>
+      <input id="search" type="search" autocomplete="off" spellcheck="false" dir="auto" data-placeholder="search_ph">
+    </div>
+
+    <!-- Three tabs side by side. The track follows the finger; each tab scrolls vertically on its own. -->
+    <main id="pager" class="pager">
+      <div id="track" class="track">
+        <section id="pane-queue" class="pane" data-tab="queue"><div class="list" id="list-queue"></div><div class="empty" id="empty-queue" hidden></div></section>
+        <section id="pane-completed" class="pane" data-tab="completed"><div class="list" id="list-completed"></div><div class="empty" id="empty-completed" hidden></div></section>
+        <section id="pane-settings" class="pane" data-tab="settings"><div id="settings" class="settings"></div></section>
+      </div>
+    </main>
+
+    <!-- Floating, dismissible notice (it never pushes the content down). -->
+    <div id="notice" class="notice" hidden></div>
+
+    <nav id="nav" class="nav" aria-label="main">
+      <button class="it" type="button" data-tab="queue"><svg class="i"><use href="#i-qcircle"/></svg><span data-i18n="tab_queue"></span></button>
+      <button class="it" type="button" data-tab="completed"><svg class="i"><use href="#i-checkc"/></svg><span data-i18n="tab_completed"></span></button>
+      <button class="fab" id="fab" type="button" data-label="add_url"><svg class="i"><use href="#i-plus"/></svg></button>
+      <button class="it" type="button" data-tab="settings"><svg class="i"><use href="#i-gear"/></svg><span data-i18n="tab_settings"></span></button>
+      <button class="it exit" id="btn-exit" type="button"><svg class="i"><use href="#i-power"/></svg><span data-i18n="exit"></span></button>
+    </nav>
+  </div>
+
+  <!-- Sheets and dialogs. Touching the dark area outside a sheet closes it. -->
+  <div id="layer" class="layer" hidden></div>
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+
+  <script src="android-i18n.js"></script>
+  <script src="android-shim.js"></script>
+  <script src="android-ui.js"></script>
+</body>
+</html>

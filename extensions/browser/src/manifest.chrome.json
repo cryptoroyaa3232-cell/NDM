@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "__MSG_extName__",
+  "description": "__MSG_extDesc__",
+  "version": "__VERSION__",
+  "default_locale": "en",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAphewKFWDkT1dScBD8grDYOB/U4StfNEH/gk74JFIBRt2ETdPbWXRsYfozqh4geZU+4MZ+DSmtLA/lO6x5b1t9io3UIPrCfqOjZAj9Ioop+UtItVsx9jptuN82mpufY2GFBoKKfHUiCMJ3pkjLDxB0g92XIg0Cb18A2Ad/c5ke6qNpQjkx6RMM1tjtY6aYKqu4l3IIFcmBehGfBMuaOsgDyZkR3Y4jlrDlFdNmhJUh9VWIAKPERwTGR+RDKM4k2gedpCfGX1gx2aYiKyx2y/WaBIs2DUCNbpkJZqiyw1KwaZGMPCKjjGnox1UKRES4ww1h5IeTawQrvSIajwH+YR14QIDAQAB",
+  "minimum_chrome_version": "110",
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": {
+    "default_title": "Nova",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icons/16.png", "32": "icons/32.png" }
+  },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["downloads", "nativeMessaging", "contextMenus", "cookies", "storage", "webRequest", "scripting"],
+  "host_permissions": ["<all_urls>"],
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'" }
+}

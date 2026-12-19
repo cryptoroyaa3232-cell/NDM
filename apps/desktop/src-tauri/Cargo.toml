@@ -1,0 +1,61 @@
+[package]
+name = "nova-desktop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "Nova download manager — Windows desktop app (beta)"
+
+# Separate workspace: Tauri needs system WebView libraries that the core CI does not install.
+[workspace]
+
+[lib]
+name = "nova_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nova-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+nova-app-core = { path = "../../../crates/app-core", features = ["torrent"] }
+nova-download-core = { path = "../../../crates/download-core" }
+nova-ai = { path = "../../../crates/ai" }
+nova-media-engine = { path = "../../../crates/media-engine" }
+nova-site-adapters = { path = "../../../crates/site-adapters" }
+nova-ytdlp-bridge = { path = "../../../crates/ytdlp-bridge" }
+nova-integrity = { path = "../../../crates/integrity" }
+nova-native-host = { path = "../../../crates/native-host" }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+tokio-util = "0.7"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+# The API key lives in Windows Credential Manager.
+nova-ai = { path = "../../../crates/ai", features = ["keyring-windows"] }
+
+[dev-dependencies]
+nova-testkit = { path = "../../../crates/testkit" }
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = 3
+overflow-checks = true

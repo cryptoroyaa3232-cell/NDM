@@ -1,0 +1,102 @@
+use nova_android::bridge::{Bridge, Notifier};
+use nova_download_core::DownloaderConfig;
+use nova_testkit::DirServer;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+struct Mock {
+    results: Mutex<Vec<(String, bool, String)>>,
+    events: Mutex<Vec<(String, String)>>,
+}
+
+impl Notifier for Mock {
+    fn result(&self, call_id: &str, ok: bool, json: &str) {
+        self.results.lock().unwrap().push((call_id.into(), ok, json.into()));
+    }
+    fn event(&self, name: &str, json: &str) {
+        self.events.lock().unwrap().push((name.into(), json.into()));
+    }
+}
+
+fn wait_result(m: &Mock, id: &str) -> (bool, serde_json::Value) {
+    let t0 = Instant::now();
+    loop {
+        if let Some((_, ok, j)) = m.results.lock().unwrap().iter().find(|r| r.0 == id) {
+            return (*ok, serde_json::from_str(j).unwrap());
+        }
+        assert!(t0.elapsed() < Duration::from_secs(20), "no answer for {id}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn the_webview_can_add_a_download_from_a_plain_thread_and_gets_events() {
+    let src = tempfile::tempdir().unwrap();
+    let data: Vec<u8> = (0..400_000).map(|i| (i % 251) as u8).collect();
+    std::fs::write(src.path().join("f.bin"), &data).unwrap();
+    let srv = DirServer::start_slow(src.path().to_path_buf(), 0);
+    let work = tempfile::tempdir().unwrap();
+    let dl = work.path().join("dl");
+    let mock = Arc::new(Mock::default());
+    let bridge = Bridge::start_with(
+        work.path().join("data"),
+        dl.clone(),
+        mock.clone(),
+        DownloaderConfig { allow_private_hosts: true, ..Default::default() },
+    )
+    .expect("backend starts");
+
+    // The JVM calls in from its own threads, which are not inside the runtime.
+    bridge.invoke("1".into(), "add_file".into(), &format!(r#"{{"url":"{}","name":"f.bin"}}"#, srv.url("f.bin")));
+    let (ok, id) = wait_result(&mock, "1");
+    assert!(ok, "{id}");
+
+    let t0 = Instant::now();
+    loop {
+        let done = mock.events.lock().unwrap().iter().any(|(n, j)| n == "task-updated" && j.contains("\"done\""));
+        if done {
+            break;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(20), "never finished: {:?}", mock.events.lock().unwrap().last());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        std::fs::read(dl.join("other").join("f.bin")).or_else(|_| std::fs::read(dl.join("f.bin"))).unwrap(),
+        data
+    );
+
+    bridge.invoke("2".into(), "no_such_command".into(), "");
+    let (ok, err) = wait_result(&mock, "2");
+    assert!(!ok);
+    assert_eq!(err["code"], "unsupported");
+
+    bridge.invoke("3".into(), "get_settings".into(), "");
+    let (ok, s) = wait_result(&mock, "3");
+    assert!(ok);
+    assert!(s["effective_download_dir"].as_str().unwrap().ends_with("dl"));
+}
+
+/// Nova AI through the phone bridge: local checks need no key, and without a key nothing is sent.
+#[test]
+fn ai_commands_reach_the_core_and_never_need_a_key_for_local_checks() {
+    let work = tempfile::tempdir().unwrap();
+    let mock = Arc::new(Mock::default());
+    let bridge = Bridge::start_with(work.path().join("data"), work.path().join("dl"), mock.clone(), DownloaderConfig::default()).expect("backend starts");
+
+    bridge.invoke("a1".into(), "ai_link_signals".into(), r#"{"url":"https://10.0.0.5/invoice.pdf.exe"}"#);
+    let (ok, v) = wait_result(&mock, "a1");
+    assert!(ok && v["ok"] == true, "{v}");
+    let codes: Vec<&str> = v["data"].as_array().unwrap().iter().filter_map(|s| s["code"].as_str()).collect();
+    assert!(codes.contains(&"ip_host") && codes.contains(&"double_extension"), "{codes:?}");
+
+    bridge.invoke("a2".into(), "ai_verify".into(), "{}");
+    let (ok, v) = wait_result(&mock, "a2");
+    assert!(ok, "a missing key is an answer, not a crash: {v}");
+    assert_eq!(v["data"]["status"], "invalid_key");
+
+    bridge.invoke("a3".into(), "ai_chat".into(), r#"{"api_key":"","model":"m","history":[{"role":"user","text":"hi"}]}"#);
+    let (_, v) = wait_result(&mock, "a3");
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["status"], "invalid_key");
+}

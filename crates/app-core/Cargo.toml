@@ -1,0 +1,39 @@
+[package]
+name = "nova-app-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Nova: queue, settings and link analysis shared by the desktop and Android apps"
+
+[dependencies]
+nova-download-core = { path = "../download-core" }
+nova-media-engine = { path = "../media-engine" }
+nova-site-adapters = { path = "../site-adapters" }
+nova-ytdlp-bridge = { path = "../ytdlp-bridge" }
+nova-integrity = { path = "../integrity" }
+nova-native-host = { path = "../native-host" }
+nova-site-grabber = { path = "../site-grabber" }
+nova-ai = { path = "../ai" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+tokio-util = "0.7"
+tracing = "0.1"
+url = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+# BitTorrent (desktop). No TLS backend of its own: .torrent files are fetched by Nova's downloader, and the
+# SHA-1 backend is `ring`, which the rest of the app already builds on every platform.
+librqbit = { version = "9.1", default-features = false, optional = true }
+librqbit-core = { version = "9.1", default-features = false, features = ["sha1-ring"], optional = true }
+
+[features]
+torrent = ["dep:librqbit", "dep:librqbit-core"]
+
+[dev-dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+nova-testkit = { path = "../testkit" }
+tempfile = "3"
+
+[lints]
+workspace = true

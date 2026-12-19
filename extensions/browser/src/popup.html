@@ -1,0 +1,26 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="popup.css" />
+    <title>Nova</title>
+  </head>
+  <body>
+    <header>
+      <img src="icons/32.png" alt="" width="24" height="24" />
+      <strong>Nova</strong>
+      <label class="switch" title="">
+        <input type="checkbox" id="enabled" />
+        <span id="enabled-label"></span>
+      </label>
+    </header>
+    <p id="status" class="status"></p>
+    <button id="grant" class="primary" hidden></button>
+    <button id="page" class="wide"></button>
+    <h2 id="media-title"></h2>
+    <ul id="media"></ul>
+    <p id="hint" class="hint"></p>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

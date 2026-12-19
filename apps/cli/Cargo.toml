@@ -1,0 +1,30 @@
+[package]
+name = "nova-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Nova download manager command-line client"
+
+[[bin]]
+name = "nova"
+path = "src/main.rs"
+
+[dependencies]
+nova-download-core = { path = "../../crates/download-core" }
+nova-media-engine = { path = "../../crates/media-engine" }
+nova-site-adapters = { path = "../../crates/site-adapters" }
+nova-ytdlp-bridge = { path = "../../crates/ytdlp-bridge" }
+serde_json = "1"
+clap = { version = "4", features = ["derive", "env"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+nova-testkit = { path = "../../crates/testkit" }
+tempfile = "3"
+serde_json = "1"
+
+[lints]
+workspace = true

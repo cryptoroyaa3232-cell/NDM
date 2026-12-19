@@ -1,0 +1,27 @@
+[package]
+name = "nova-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "C ABI for embedding the Nova download core in Windows (C#/WinUI) and Android (JNI/Kotlin) apps"
+
+[lib]
+name = "nova_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+nova-download-core = { path = "../download-core" }
+nova-media-engine = { path = "../media-engine" }
+nova-site-adapters = { path = "../site-adapters" }
+nova-ytdlp-bridge = { path = "../ytdlp-bridge" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+
+[dev-dependencies]
+nova-testkit = { path = "../testkit" }
+tempfile = "3"
+
+[lints]
+workspace = true

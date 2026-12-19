@@ -1,0 +1,29 @@
+[package]
+name = "nova-ai"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Nova AI: an optional, independent Google Gemini client used with the user's own API key"
+
+[dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["time", "sync", "macros"] }
+tokio-util = "0.7"
+url = "2"
+# Windows Credential Manager (and the OS key stores of other platforms). Only compiled when asked for.
+keyring = { version = "3", optional = true, default-features = false }
+
+[features]
+# `keyring-windows` is what the Windows app turns on; `keyring-linux` exists only so the API can be compile-checked on CI.
+keyring-windows = ["dep:keyring", "keyring/windows-native"]
+keyring-linux = ["dep:keyring", "keyring/linux-native"]
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+nova-download-core = { path = "../download-core" }
+
+[lints]
+workspace = true

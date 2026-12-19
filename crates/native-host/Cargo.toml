@@ -1,0 +1,27 @@
+[package]
+name = "nova-native-host"
+description = "Native-messaging bridge between the Nova browser extension and the desktop app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "nova_native_host"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nova-host"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -1,0 +1,72 @@
+//! What can go wrong with the AI service, in words a user can act on.
+
+use serde::Serialize;
+
+/// The connection states the settings page shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiStatus {
+    Connected,
+    InvalidKey,
+    QuotaExceeded,
+    NetworkError,
+    ServiceUnavailable,
+    ModelUnavailable,
+    Timeout,
+    Cancelled,
+    BadRequest,
+    /// The model answered, but not in the shape that was asked for.
+    BadAnswer,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AiError {
+    pub status: AiStatus,
+    /// Plain English; the app shows its own translated text for each status and this only as a detail.
+    pub message: String,
+}
+
+impl AiError {
+    pub fn new(status: AiStatus, message: impl Into<String>) -> Self {
+        Self { status, message: message.into() }
+    }
+}
+
+impl std::fmt::Display for AiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}: {}", self.status, self.message)
+    }
+}
+
+impl std::error::Error for AiError {}
+
+/// Maps Google's HTTP answer to a status. `body` is the JSON error body, if any.
+pub fn from_http(code: u16, body: &str) -> AiError {
+    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let status_text = v["error"]["status"].as_str().unwrap_or("");
+    let message = v["error"]["message"].as_str().unwrap_or("").to_string();
+    let key_problem = message.to_ascii_lowercase().contains("api key") || body.contains("API_KEY_INVALID");
+    let status = match code {
+        401 | 403 => AiStatus::InvalidKey,
+        400 if key_problem => AiStatus::InvalidKey,
+        429 => AiStatus::QuotaExceeded,
+        404 => AiStatus::ModelUnavailable,
+        500 | 502 | 503 | 504 => AiStatus::ServiceUnavailable,
+        400 if status_text == "FAILED_PRECONDITION" => AiStatus::BadRequest,
+        400 => AiStatus::BadRequest,
+        _ => AiStatus::ServiceUnavailable,
+    };
+    let detail = if message.is_empty() { format!("HTTP {code}") } else { message };
+    AiError::new(status, detail)
+}
+
+pub fn from_transport(e: &reqwest::Error) -> AiError {
+    if e.is_timeout() {
+        AiError::new(AiStatus::Timeout, "the request took too long")
+    } else {
+        // reqwest's text can include the full URL; it never includes the key (the key travels in a header), but
+        // only the kind of failure is kept anyway.
+        let kind = if e.is_connect() { "could not connect" } else { "network error" };
+        AiError::new(AiStatus::NetworkError, kind)
+    }
+}

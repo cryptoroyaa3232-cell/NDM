@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Only the app's own download area is shared (to open a file that is not in Downloads yet). -->
+    <external-files-path name="app" path="." />
+    <files-path name="internal" path="." />
+</paths>

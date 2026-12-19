@@ -299,7 +299,6 @@ fn tail(s: &str) -> String {
     t[i..].to_string()
 }
 
-
 #[cfg(test)]
 mod stack_tests {
     use super::read_capped;

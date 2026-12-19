@@ -129,7 +129,7 @@ pub fn register(data_dir: &Path, host: &Path) -> io::Result<()> {
 fn set_key(parent: &str, manifest: &Path) -> io::Result<()> {
     use winreg::RegKey;
     use winreg::enums::HKEY_CURRENT_USER;
-    let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(format!(r"{parent}\\{HOST_NAME}"))?;
+    let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(format!(r"{parent}\{HOST_NAME}"))?;
     let value = manifest.to_string_lossy().into_owned();
     key.set_value("", &value)
 }
@@ -139,7 +139,7 @@ fn key_points_to(parent: &str, manifest: &Path) -> bool {
     use winreg::RegKey;
     use winreg::enums::HKEY_CURRENT_USER;
     RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey(format!(r"{parent}\\{HOST_NAME}"))
+        .open_subkey(format!(r"{parent}\{HOST_NAME}"))
         .and_then(|k| k.get_value::<String, _>(""))
         .is_ok_and(|v| Path::new(&v) == manifest)
 }

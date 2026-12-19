@@ -210,7 +210,6 @@ async fn read_capped<R: AsyncRead + Unpin>(mut r: R, cap: usize) -> std::io::Res
     }
 }
 
-
 #[cfg(test)]
 mod stack_tests {
     use super::read_capped;

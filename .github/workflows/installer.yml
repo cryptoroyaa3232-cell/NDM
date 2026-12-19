@@ -52,7 +52,7 @@ jobs:
           d="$(find ffmpeg-unpacked -mindepth 1 -maxdepth 1 -type d | head -n 1)"
           test -n "$d" || { echo "FFmpeg archive did not contain its expected root folder"; exit 1; }
           cp "$d/bin/ffmpeg.exe" "$d/bin/ffprobe.exe" apps/desktop/src-tauri/resources/
-          cp "$d/LICENSE.txt" "$d/bin/ffmpeg.exe" apps/desktop/src-tauri/resources/FFmpeg-LICENSE.txt
+          cp "$d/LICENSE.txt" apps/desktop/src-tauri/resources/FFmpeg-LICENSE.txt
           echo "FFmpeg (LGPL build) from https://github.com/BtbN/FFmpeg-Builds, source: https://ffmpeg.org" > apps/desktop/src-tauri/resources/FFmpeg-NOTICE.txt
       - uses: actions/setup-node@v4
         with:

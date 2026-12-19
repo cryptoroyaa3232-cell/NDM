@@ -13,7 +13,7 @@ nova-ytdlp-bridge = { path = "../ytdlp-bridge" }
 async-trait = "0.1"
 futures-util = "0.3"
 m3u8-rs = "6"
-quick-xml = { version = "0.38", features = ["serialize"] }
+quick-xml = { version = "0.41", features = ["serialize"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

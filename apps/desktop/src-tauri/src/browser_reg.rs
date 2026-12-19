@@ -173,7 +173,7 @@ fn host_responds(host: &Path) -> bool {
     };
     let (tx, rx) = mpsc::channel();
 
-    std::thread::spawn(move || {
+    let _ = std::thread::spawn(move || {
         let result = write_message(&mut stdin, &json!({ "type": "ping" }))
             .and_then(|()| {
                 drop(stdin);

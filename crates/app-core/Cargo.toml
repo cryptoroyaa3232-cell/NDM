@@ -21,7 +21,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 tokio-util = "0.7"
 tracing = "0.1"
 url = "2"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # BitTorrent (desktop). No TLS backend of its own: .torrent files are fetched by Nova's downloader, and the
 # SHA-1 backend is `ring`, which the rest of the app already builds on every platform.
 librqbit = { version = "9.1", default-features = false, optional = true }

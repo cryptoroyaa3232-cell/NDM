@@ -1,5 +1,5 @@
 use sha2::{Digest, Sha256};
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::path::Path;
 
@@ -56,7 +56,11 @@ pub fn finalize(temp: &Path, dest: &Path, opts: &FinalizeOptions) -> Result<(), 
     if dest.exists() && !opts.overwrite {
         return Err(FinalizeError::DestinationExists(dest.display().to_string()));
     }
-    File::open(temp)?.sync_all()?;
+
+    // On Windows, FlushFileBuffers (used by sync_all) requires GENERIC_WRITE.
+    // File::open is read-only there and fails with ERROR_ACCESS_DENIED even
+    // though the file itself was created and written by this process.
+    OpenOptions::new().read(true).write(true).open(temp)?.sync_all()?;
     fs::rename(temp, dest)?;
     Ok(())
 }

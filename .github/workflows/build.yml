@@ -7,6 +7,7 @@ on:
     branches:
       - main
       - fix/build-pipeline-release
+      - fix/browser-native-messaging-installation
   workflow_dispatch:
 
 permissions:

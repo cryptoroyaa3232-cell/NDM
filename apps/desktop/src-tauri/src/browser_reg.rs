@@ -6,10 +6,20 @@
 use nova_native_host::{
     CHROME_EXTENSION_IDS, FIREFOX_EXTENSION_ID, HOST_NAME, chromium_manifest, firefox_manifest,
 };
+#[cfg(windows)]
+use nova_native_host::{read_message, write_message};
 use serde::Serialize;
 use serde_json::Value;
+#[cfg(windows)]
+use serde_json::json;
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::process::{Command, Stdio};
+#[cfg(windows)]
+use std::sync::mpsc;
+#[cfg(windows)]
+use std::time::Duration;
 
 pub const HOST_EXE: &str = if cfg!(windows) { "nova-host.exe" } else { "nova-host" };
 
@@ -144,15 +154,57 @@ fn key_points_to(parent: &str, manifest: &Path) -> bool {
         .is_ok_and(|v| Path::new(&v) == manifest)
 }
 
+/// Runs the exact executable registered with the browsers and requires a valid
+/// native-messaging ping reply. A file that exists but cannot start is not a connection.
+#[cfg(windows)]
+fn host_responds(host: &Path) -> bool {
+    let Ok(mut child) = Command::new(host)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let (Some(mut stdin), Some(mut stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return false;
+    };
+    let (tx, rx) = mpsc::channel();
+
+    std::thread::spawn(move || {
+        let result = write_message(&mut stdin, &json!({ "type": "ping" }))
+            .and_then(|()| {
+                drop(stdin);
+                read_message(&mut stdout)
+            });
+        let _ = tx.send(result);
+    });
+
+    let healthy = rx
+        .recv_timeout(Duration::from_secs(2))
+        .ok()
+        .and_then(Result::ok)
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|reply| reply["ok"] == true && reply["protocol"] == 1 && reply["config"].is_object());
+
+    // Do not leave a broken or replaced host process running after the probe.
+    let _ = child.kill();
+    let _ = child.wait();
+    healthy
+}
+
 #[cfg(windows)]
 pub fn status(data_dir: &Path, host: Option<&Path>) -> BrowserStatus {
     let (chromium, firefox) = manifest_paths(data_dir);
-    let host_ready = host.filter(|p| p.is_file());
-    let chromium_ready = host_ready.is_some_and(|p| manifest_matches(&chromium, p, false));
-    let firefox_ready = host_ready.is_some_and(|p| manifest_matches(&firefox, p, true));
+    let host_file = host.filter(|p| p.is_file());
+    let host_ready = host_file.is_some_and(host_responds);
+    let chromium_ready = host_ready && host_file.is_some_and(|p| manifest_matches(&chromium, p, false));
+    let firefox_ready = host_ready && host_file.is_some_and(|p| manifest_matches(&firefox, p, true));
     BrowserStatus {
         supported: true,
-        host_exe: host_ready.map(Path::to_path_buf),
+        host_exe: host_file.map(Path::to_path_buf),
         chrome: chromium_ready && key_points_to(CHROME_KEY, &chromium),
         edge: chromium_ready && key_points_to(EDGE_KEY, &chromium),
         brave: chromium_ready && key_points_to(BRAVE_KEY, &chromium),

@@ -192,9 +192,13 @@ impl YtDlp {
 }
 
 /// Reads up to `cap + 1` bytes, then keeps draining so the child never blocks.
+const READ_CHUNK_SIZE: usize = 16 * 1024;
+
 async fn read_capped<R: AsyncRead + Unpin>(mut r: R, cap: usize) -> std::io::Result<Vec<u8>> {
     let mut buf = Vec::new();
-    let mut chunk = [0u8; 16 * 1024];
+    // Keep this scratch buffer off the stack. The future is nested in the
+    // desktop tools-status command and joined for stdout/stderr collection.
+    let mut chunk = vec![0u8; READ_CHUNK_SIZE];
     loop {
         let n = r.read(&mut chunk).await?;
         if n == 0 {
@@ -203,5 +207,21 @@ async fn read_capped<R: AsyncRead + Unpin>(mut r: R, cap: usize) -> std::io::Res
         if buf.len() <= cap {
             buf.extend_from_slice(&chunk[..n.min(cap + 1 - buf.len())]);
         }
+    }
+}
+
+
+#[cfg(test)]
+mod stack_tests {
+    use super::read_capped;
+
+    #[test]
+    fn read_capped_future_does_not_embed_a_large_scratch_buffer() {
+        let future = read_capped(tokio::io::empty(), 1);
+        assert!(
+            std::mem::size_of_val(&future) < 1024,
+            "read_capped future unexpectedly grew to {} bytes",
+            std::mem::size_of_val(&future)
+        );
     }
 }

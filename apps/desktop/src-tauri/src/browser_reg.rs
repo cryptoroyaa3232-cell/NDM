@@ -3,10 +3,23 @@
 //! A browser finds the host through a manifest file whose path is stored in the
 //! registry (Windows). The manifests name the only extensions that may use it.
 
-use nova_native_host::{HOST_NAME, chromium_manifest, firefox_manifest};
+use nova_native_host::{
+    CHROME_EXTENSION_IDS, FIREFOX_EXTENSION_ID, HOST_NAME, chromium_manifest, firefox_manifest,
+};
+#[cfg(windows)]
+use nova_native_host::{read_message, write_message};
 use serde::Serialize;
+use serde_json::Value;
+#[cfg(windows)]
+use serde_json::json;
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::process::{Command, Stdio};
+#[cfg(windows)]
+use std::sync::mpsc;
+#[cfg(windows)]
+use std::time::Duration;
 
 pub const HOST_EXE: &str = if cfg!(windows) { "nova-host.exe" } else { "nova-host" };
 
@@ -70,6 +83,58 @@ pub fn write_manifests(data_dir: &Path, host: &Path) -> io::Result<(PathBuf, Pat
     Ok((chromium, firefox))
 }
 
+/// A stale registry key or an old manifest must not make the UI report a healthy connection.
+fn manifest_matches(path: &Path, host: &Path, firefox: bool) -> bool {
+    let Ok(bytes) = std::fs::read(path) else { return false };
+    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else { return false };
+
+    let common = value.get("name").and_then(Value::as_str) == Some(HOST_NAME)
+        && value.get("type").and_then(Value::as_str) == Some("stdio")
+        && value
+            .get("path")
+            .and_then(Value::as_str)
+            .is_some_and(|p| Path::new(p) == host);
+
+    if !common {
+        return false;
+    }
+
+    if firefox {
+        value.get("allowed_extensions").and_then(Value::as_array).is_some_and(|ids| {
+            ids.len() == 1 && ids[0].as_str() == Some(FIREFOX_EXTENSION_ID)
+        })
+    } else {
+        let expected = CHROME_EXTENSION_IDS
+            .iter()
+            .map(|id| format!("chrome-extension://{id}/"))
+            .collect::<Vec<_>>();
+        value.get("allowed_origins").and_then(Value::as_array).is_some_and(|origins| {
+            origins.iter().map(Value::as_str).collect::<Option<Vec<_>>>().is_some_and(|actual| {
+                actual == expected.iter().map(String::as_str).collect::<Vec<_>>()
+            })
+        })
+    }
+}
+
+/// Writes the manifests and points every supported browser at them.
+pub fn register(data_dir: &Path, host: &Path) -> io::Result<()> {
+    if !host.is_file() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "native-messaging host executable does not exist"));
+    }
+
+    let (chromium, firefox) = write_manifests(data_dir, host)?;
+    #[cfg(windows)]
+    {
+        for key in [CHROME_KEY, EDGE_KEY, BRAVE_KEY] {
+            set_key(key, &chromium)?;
+        }
+        set_key(FIREFOX_KEY, &firefox)?;
+    }
+    #[cfg(not(windows))]
+    let _ = (chromium, firefox);
+    Ok(())
+}
+
 #[cfg(windows)]
 fn set_key(parent: &str, manifest: &Path) -> io::Result<()> {
     use winreg::RegKey;
@@ -89,31 +154,61 @@ fn key_points_to(parent: &str, manifest: &Path) -> bool {
         .is_ok_and(|v| Path::new(&v) == manifest)
 }
 
-/// Writes the manifests and points every supported browser at them.
-pub fn register(data_dir: &Path, host: &Path) -> io::Result<()> {
-    let (chromium, firefox) = write_manifests(data_dir, host)?;
-    #[cfg(windows)]
-    {
-        for key in [CHROME_KEY, EDGE_KEY, BRAVE_KEY] {
-            set_key(key, &chromium)?;
-        }
-        set_key(FIREFOX_KEY, &firefox)?;
-    }
-    #[cfg(not(windows))]
-    let _ = (chromium, firefox);
-    Ok(())
+/// Runs the exact executable registered with the browsers and requires a valid
+/// native-messaging ping reply. A file that exists but cannot start is not a connection.
+#[cfg(windows)]
+fn host_responds(host: &Path) -> bool {
+    let Ok(mut child) = Command::new(host)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let (Some(mut stdin), Some(mut stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return false;
+    };
+    let (tx, rx) = mpsc::channel();
+
+    let _ = std::thread::spawn(move || {
+        let result = write_message(&mut stdin, &json!({ "type": "ping" }))
+            .and_then(|()| {
+                drop(stdin);
+                read_message(&mut stdout)
+            });
+        let _ = tx.send(result);
+    });
+
+    let healthy = rx
+        .recv_timeout(Duration::from_secs(2))
+        .ok()
+        .and_then(Result::ok)
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|reply| reply["ok"] == true && reply["protocol"] == 1 && reply["config"].is_object());
+
+    // Do not leave a broken or replaced host process running after the probe.
+    let _ = child.kill();
+    let _ = child.wait();
+    healthy
 }
 
 #[cfg(windows)]
 pub fn status(data_dir: &Path, host: Option<&Path>) -> BrowserStatus {
     let (chromium, firefox) = manifest_paths(data_dir);
+    let host_file = host.filter(|p| p.is_file());
+    let host_ready = host_file.is_some_and(host_responds);
+    let chromium_ready = host_ready && host_file.is_some_and(|p| manifest_matches(&chromium, p, false));
+    let firefox_ready = host_ready && host_file.is_some_and(|p| manifest_matches(&firefox, p, true));
     BrowserStatus {
         supported: true,
-        host_exe: host.map(Path::to_path_buf),
-        chrome: key_points_to(CHROME_KEY, &chromium),
-        edge: key_points_to(EDGE_KEY, &chromium),
-        brave: key_points_to(BRAVE_KEY, &chromium),
-        firefox: key_points_to(FIREFOX_KEY, &firefox),
+        host_exe: host_file.map(Path::to_path_buf),
+        chrome: chromium_ready && key_points_to(CHROME_KEY, &chromium),
+        edge: chromium_ready && key_points_to(EDGE_KEY, &chromium),
+        brave: chromium_ready && key_points_to(BRAVE_KEY, &chromium),
+        firefox: firefox_ready && key_points_to(FIREFOX_KEY, &firefox),
     }
 }
 
@@ -130,6 +225,7 @@ mod tests {
     fn manifests_are_written_with_the_host_path_and_no_temp_files() {
         let d = tempfile::tempdir().unwrap();
         let host = d.path().join(HOST_EXE);
+        std::fs::write(&host, b"test-host").unwrap();
         let (c, f) = write_manifests(d.path(), &host).unwrap();
         let cv: serde_json::Value = serde_json::from_slice(&std::fs::read(&c).unwrap()).unwrap();
         let fv: serde_json::Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
@@ -139,6 +235,30 @@ mod tests {
         assert_eq!(std::fs::read_dir(c.parent().unwrap()).unwrap().count(), 2);
         // Writing twice (every app start) must be harmless.
         write_manifests(d.path(), &host).unwrap();
+        assert!(manifest_matches(&c, &host, false));
+        assert!(manifest_matches(&f, &host, true));
+    }
+
+    #[test]
+    fn manifest_health_check_rejects_stale_paths_and_wrong_extension_ids() {
+        let d = tempfile::tempdir().unwrap();
+        let host = d.path().join(HOST_EXE);
+        std::fs::write(&host, b"test-host").unwrap();
+        let (c, f) = write_manifests(d.path(), &host).unwrap();
+        let missing = d.path().join("missing-host.exe");
+        assert!(!manifest_matches(&c, &missing, false));
+        assert!(!manifest_matches(&f, &missing, true));
+
+        std::fs::write(&f, br#"{"name":"app.nova.host","type":"stdio","path":"bad","allowed_extensions":["evil@example"]}"#)
+            .unwrap();
+        assert!(!manifest_matches(&f, &host, true));
+    }
+
+    #[test]
+    fn registration_refuses_a_missing_host_executable() {
+        let d = tempfile::tempdir().unwrap();
+        let missing = d.path().join(HOST_EXE);
+        assert!(register(d.path(), &missing).is_err());
     }
 
     #[test]

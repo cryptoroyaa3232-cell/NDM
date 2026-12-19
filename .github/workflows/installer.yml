@@ -48,8 +48,7 @@ jobs:
           mkdir -p ffmpeg-unpacked
           zip_win="$(cygpath -w ffmpeg.zip)"
           extract_win="$(cygpath -w ffmpeg-unpacked)"
-          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \
-            "Expand-Archive -LiteralPath '$zip_win' -DestinationPath '$extract_win' -Force"
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command             "Expand-Archive -LiteralPath '$zip_win' -DestinationPath '$extract_win' -Force"
           d="$(find ffmpeg-unpacked -mindepth 1 -maxdepth 1 -type d | head -n 1)"
           test -n "$d" || { echo "FFmpeg archive did not contain its expected root folder"; exit 1; }
           cp "$d/bin/ffmpeg.exe" "$d/bin/ffprobe.exe" apps/desktop/src-tauri/resources/
@@ -58,27 +57,48 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Every tool is in the installer (build fails otherwise)
-        shell: bash
-        run: |
-          for f in ffmpeg.exe ffprobe.exe yt-dlp.exe deno.exe; do
-            test -s "apps/desktop/src-tauri/resources/$f" || { echo "missing bundled tool: $f"; exit 1; }
-          done
-          ls -la apps/desktop/src-tauri/resources
       - name: Browser extension (Chrome/Edge and Firefox packages)
-        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
           (cd extensions/browser && node --test && node build.mjs)
-          cp extensions/browser/dist/nova-extension-chrome.zip extensions/browser/dist/nova-extension-firefox.zip apps/desktop/src-tauri/resources/
+          cp extensions/browser/dist/nova-extension-chrome.zip apps/desktop/src-tauri/resources/
+          cp extensions/browser/dist/nova-extension-firefox.zip apps/desktop/src-tauri/resources/
       - name: Native messaging host (nova-host.exe)
-        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
+          cargo test --locked -p nova-native-host
           cargo build --release --locked -p nova-native-host
+          test -s target/release/nova-host.exe
           cp target/release/nova-host.exe apps/desktop/src-tauri/resources/
+      - name: Verify every browser integration payload is in the installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in ffmpeg.exe ffprobe.exe yt-dlp.exe deno.exe nova-host.exe nova-extension-chrome.zip nova-extension-firefox.zip; do
+            test -s "apps/desktop/src-tauri/resources/$f" || { echo "missing bundled resource: $f"; exit 1; }
+          done
+          ls -la apps/desktop/src-tauri/resources
+      - name: Smoke-test native messaging host
+        shell: bash
+        run: |
+          node --input-type=commonjs -e '
+            const { spawnSync } = require("node:child_process");
+            const body = Buffer.from(JSON.stringify({ type: "ping" }));
+            const frame = Buffer.alloc(4 + body.length);
+            frame.writeUInt32LE(body.length, 0);
+            body.copy(frame, 4);
+            const run = spawnSync("target/release/nova-host.exe", [], { input: frame, timeout: 8000 });
+            if (run.error) throw run.error;
+            if (run.status !== 0) throw new Error("nova-host exit code: " + run.status);
+            if (!run.stdout || run.stdout.length < 5) throw new Error("nova-host returned no native-messaging frame");
+            const size = run.stdout.readUInt32LE(0);
+            if (size !== run.stdout.length - 4) throw new Error("invalid native-messaging frame length");
+            const reply = JSON.parse(run.stdout.subarray(4).toString("utf8"));
+            if (reply.ok !== true || reply.protocol !== 1 || !reply.config) throw new Error("nova-host ping failed: " + JSON.stringify(reply));
+            console.log("nova-host ping OK; protocol=" + reply.protocol);
+          '
       # The npm package ships the ready-made Tauri CLI; compiling it from source took over 20 minutes.
       - name: Build installer
         shell: bash
@@ -90,10 +110,8 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           cp apps/desktop/src-tauri/target/release/bundle/nsis/*.exe "dist/Nova-${VERSION}-windows-x64-setup.exe"
-          if [ -f extensions/browser/dist/nova-extension-chrome.zip ]; then
-            cp extensions/browser/dist/nova-extension-chrome.zip "dist/Nova-${VERSION}-extension-chrome-edge.zip"
-            cp extensions/browser/dist/nova-extension-firefox.zip "dist/Nova-${VERSION}-extension-firefox.zip"
-          fi
+          cp extensions/browser/dist/nova-extension-chrome.zip "dist/Nova-${VERSION}-extension-chrome-edge.zip"
+          cp extensions/browser/dist/nova-extension-firefox.zip "dist/Nova-${VERSION}-extension-firefox.zip"
           ls -lh dist
       - name: Publish Windows build to GitHub Release
         uses: softprops/action-gh-release@v2

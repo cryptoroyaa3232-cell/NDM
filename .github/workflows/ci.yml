@@ -74,6 +74,52 @@ jobs:
           ffprobe -version | head -n 1
       - run: cargo test --workspace --locked
 
+  native-host-windows:
+    name: Windows native messaging host smoke test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test and build the native host
+        run: |
+          cargo test --locked -p nova-native-host
+          cargo build --release --locked -p nova-native-host
+          if (!(Test-Path "target/release/nova-host.exe")) { throw "nova-host.exe was not built" }
+        shell: pwsh
+      - name: Launch native host and verify a framed ping response
+        shell: pwsh
+        run: |
+          @'
+          const { spawnSync } = require("node:child_process");
+          const fs = require("node:fs");
+          const os = require("node:os");
+          const path = require("node:path");
+          const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nova-host-smoke-"));
+          const body = Buffer.from(JSON.stringify({ type: "ping" }));
+          const frame = Buffer.alloc(4 + body.length);
+          frame.writeUInt32LE(body.length, 0);
+          body.copy(frame, 4);
+          const run = spawnSync("target/release/nova-host.exe", [], {
+            input: frame,
+            timeout: 8000,
+            env: { ...process.env, NOVA_DATA_DIR: dataDir }
+          });
+          if (run.error) throw run.error;
+          if (run.status !== 0) throw new Error("nova-host exit code: " + run.status);
+          if (!run.stdout || run.stdout.length < 5) throw new Error("native host returned no frame");
+          const size = run.stdout.readUInt32LE(0);
+          if (size !== run.stdout.length - 4) throw new Error("invalid native-messaging frame length");
+          const reply = JSON.parse(run.stdout.subarray(4).toString("utf8"));
+          if (reply.ok !== true || reply.protocol !== 1 || !reply.config) {
+            throw new Error("native host ping failed: " + JSON.stringify(reply));
+          }
+          console.log("nova-host ping OK; protocol=" + reply.protocol);
+          '@ | node
+
   msrv:
     name: Minimum supported Rust (1.88)
     runs-on: ubuntu-latest

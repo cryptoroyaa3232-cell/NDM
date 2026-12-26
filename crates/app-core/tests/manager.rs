@@ -107,13 +107,22 @@ async fn same_name_downloads_never_overwrite_each_other() {
 #[tokio::test(flavor = "multi_thread")]
 async fn pause_keeps_partial_data_and_resume_finishes_the_file() {
     let data = big(3_000_000);
-    let (_d, srv) = serve(&[("big.bin", data.clone())], 3);
+    // Keep the transfer slower than the progress/event throttles so Pause is requested mid-download.
+    let (_d, srv) = serve(&[("big.bin", data.clone())], 50);
     let f = fixture(3);
     let id = f.manager.add_file(srv.url("big.bin"), "big.bin".into()).unwrap();
-    wait_for(&f, &id, |t| t.status == Status::Downloading && t.progress > 0.05).await;
+    wait_for(&f, &id, |t| {
+        t.status == Status::Downloading && t.progress > 0.05 && t.progress < 0.95
+    })
+    .await;
     f.manager.pause(&id);
     let paused = wait_for(&f, &id, |t| t.status == Status::Paused).await;
-    assert!(paused.progress < 1.0 && !paused.dest.exists());
+    assert!(
+        paused.progress < 1.0 && !paused.dest.exists(),
+        "pause must stop before publication (progress={}, destination_exists={})",
+        paused.progress,
+        paused.dest.exists()
+    );
     assert!(paused.dest.with_file_name("big.bin.nova-state").exists(), "partial state must be kept for resume");
     f.manager.resume(&id);
     let done = wait_for(&f, &id, |t| t.status == Status::Done).await;

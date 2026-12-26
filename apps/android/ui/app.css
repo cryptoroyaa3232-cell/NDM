@@ -251,19 +251,46 @@ textarea { inline-size: 100%; block-size: auto; padding: 12px 14px; resize: none
 .nav .it[aria-selected="true"]::after { animation: navbar .3s cubic-bezier(.2, .9, .3, 1); }
 @keyframes navbar { from { transform: scaleX(.2); opacity: 0; } to { transform: none; opacity: 1; } }
 
-/* ---------- launch animation ---------- */
-.splash { position: fixed; inset: 0; z-index: 100; display: grid; place-content: center; justify-items: center; gap: 14px; background: var(--bg); animation: splashOut .45s .95s ease-in forwards; }
-.splash svg { inline-size: 104px; block-size: 104px; filter: drop-shadow(0 10px 22px rgb(0 0 0 / .22)); animation: splashLogo .6s cubic-bezier(.2, 1.3, .4, 1) both; }
-.splash .sp-n { stroke-dasharray: 190; stroke-dashoffset: 190; animation: splashDraw .65s .15s cubic-bezier(.4, 0, .2, 1) forwards; }
-.splash .sp-head { opacity: 0; transform-origin: 67px 66px; animation: splashHead .3s .65s cubic-bezier(.2, 1.4, .4, 1) forwards; }
-.splash .sp-name { font-weight: 800; font-size: 20px; letter-spacing: .3px; animation: splashName .5s .3s both; }
-.splash .sp-sub { margin-block-start: -8px; color: var(--ink-3); font-size: 12px; animation: splashName .5s .45s both; }
-@keyframes splashLogo { from { transform: scale(.7); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes splashDraw { to { stroke-dashoffset: 0; } }
-@keyframes splashHead { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: none; } }
-@keyframes splashName { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-@keyframes splashOut { to { opacity: 0; visibility: hidden; } }
+/* ---------- NDM brand and launch ---------- */
+:root[data-theme="dark"] .mark-light { display: none !important; }
+:root:not([data-theme="dark"]) .mark-dark { display: none !important; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .mark-light { display: none !important; }
+  :root:not([data-theme]) .mark-dark { display: block !important; }
+}
+.splash {
+  position: fixed; inset: 0; z-index: 100; display: grid; place-content: center; justify-items: center;
+  gap: 13px; overflow: hidden; isolation: isolate; background:
+    radial-gradient(ellipse at 50% 43%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 42%),
+    var(--bg);
+  animation: splashOut .42s 1.16s cubic-bezier(.7, 0, .2, 1) forwards;
+}
+.splash-orbit { position: absolute; z-index: -1; inline-size: 246px; aspect-ratio: 1; border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent); border-radius: 50%; opacity: 0; }
+.splash-orbit::before, .splash-orbit::after { content: ""; position: absolute; border: 1px solid color-mix(in srgb, var(--accent) 17%, transparent); border-radius: 50%; inset: 18px; }
+.splash-orbit::after { inset: 38px; border-style: dashed; }
+.splash-orbit.orbit-a { animation: orbitIn 1.3s .04s ease-out both, orbitSpin 12s 1.3s linear infinite; }
+.splash-orbit.orbit-b { inline-size: 190px; animation: orbitIn 1.3s .16s ease-out both, orbitSpin 16s 1.3s linear infinite reverse; }
+.splash-mark { position: relative; inline-size: 136px; aspect-ratio: 1; overflow: hidden; border-radius: 25%; box-shadow: 0 20px 52px color-mix(in srgb, var(--accent) 20%, transparent), 0 4px 14px rgb(0 0 0 / .2); animation: markReveal .82s cubic-bezier(.16, 1, .3, 1) both; }
+.splash-mark::after { content: ""; position: absolute; inset: 0; border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); border-radius: inherit; pointer-events: none; }
+.brand-variant { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
+.sp-name { margin-block-start: 4px; font-size: 19px; line-height: 1.25; font-weight: 850; letter-spacing: .15px; animation: textReveal .55s .28s both; }
+.sp-sub { margin-block-start: -8px; color: var(--accent); font-size: 11px; font-weight: 800; letter-spacing: 3px; animation: textReveal .55s .4s both; }
+.splash-progress { inline-size: 94px; block-size: 3px; margin-block-start: 7px; overflow: hidden; border-radius: 99px; background: color-mix(in srgb, var(--accent) 16%, var(--surface-3)); animation: textReveal .45s .48s both; }
+.splash-progress i { display: block; inline-size: 100%; block-size: 100%; border-radius: inherit; transform: scaleX(0); transform-origin: left center; background: linear-gradient(90deg, var(--accent), var(--accent-2)); animation: progressRun .92s .45s cubic-bezier(.4, 0, .2, 1) forwards; }
+[dir="rtl"] .splash-progress i { transform-origin: right center; }
+@keyframes markReveal { from { opacity: 0; transform: translateY(14px) scale(.72) rotate(-8deg); filter: blur(7px); } 72% { transform: translateY(-2px) scale(1.035) rotate(1deg); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes textReveal { from { opacity: 0; transform: translateY(9px); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes orbitIn { from { opacity: 0; transform: scale(.72); } to { opacity: .8; transform: scale(1); } }
+@keyframes orbitSpin { to { rotate: 360deg; } }
+@keyframes progressRun { to { transform: scaleX(1); } }
+@keyframes splashOut { to { opacity: 0; visibility: hidden; transform: scale(1.025); } }
 :root[data-anim="0"] .splash { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .splash { animation: none; }
+  .splash-mark, .sp-name, .sp-sub, .splash-progress { animation: none; opacity: 1; transform: none; filter: none; }
+  .splash-orbit { display: none; }
+  .splash-progress i { animation: none; transform: none; }
+}
 
 /* ---------- Nova AI ---------- */
 .ai-head { display: flex; align-items: center; justify-content: space-between; }

@@ -7,6 +7,7 @@ on:
     branches:
       - main
       - fix/build-pipeline-release
+      - fix/pause-resume-ci-race
   workflow_dispatch:
 
 permissions:

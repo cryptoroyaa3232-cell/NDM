@@ -19,6 +19,8 @@ concurrency:
 
 jobs:
   windows:
+    # This fix branch is producing an Android APK only.
+    if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/build-pipeline-release' }}
     name: Windows .exe
     uses: ./.github/workflows/installer.yml
 

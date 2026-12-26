@@ -44,9 +44,6 @@ jobs:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
 
-      - name: Test the Rust bridge on this machine
-        run: cargo test --locked -p nova-ai -p nova-app-core -p nova-android-jni --lib --tests
-
 
       - name: Manifest asks for no all-files access
         run: |

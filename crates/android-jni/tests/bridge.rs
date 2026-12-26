@@ -82,21 +82,87 @@ fn the_webview_can_add_a_download_from_a_plain_thread_and_gets_events() {
 fn ai_commands_reach_the_core_and_never_need_a_key_for_local_checks() {
     let work = tempfile::tempdir().unwrap();
     let mock = Arc::new(Mock::default());
-    let bridge = Bridge::start_with(work.path().join("data"), work.path().join("dl"), mock.clone(), DownloaderConfig::default()).expect("backend starts");
+    let bridge =
+        Bridge::start_with(work.path().join("data"), work.path().join("dl"), mock.clone(), DownloaderConfig::default())
+            .expect("backend starts");
 
-    bridge.invoke("a1".into(), "ai_link_signals".into(), r#"{"url":"https://10.0.0.5/invoice.pdf.exe"}"#);
-    let (ok, v) = wait_result(&mock, "a1");
+    bridge.invoke("11".into(), "ai_link_signals".into(), r#"{"url":"https://10.0.0.5/invoice.pdf.exe"}"#);
+    let (ok, v) = wait_result(&mock, "11");
     assert!(ok && v["ok"] == true, "{v}");
     let codes: Vec<&str> = v["data"].as_array().unwrap().iter().filter_map(|s| s["code"].as_str()).collect();
     assert!(codes.contains(&"ip_host") && codes.contains(&"double_extension"), "{codes:?}");
 
-    bridge.invoke("a2".into(), "ai_verify".into(), "{}");
-    let (ok, v) = wait_result(&mock, "a2");
+    bridge.invoke("12".into(), "ai_verify".into(), "{}");
+    let (ok, v) = wait_result(&mock, "12");
     assert!(ok, "a missing key is an answer, not a crash: {v}");
     assert_eq!(v["data"]["status"], "invalid_key");
 
-    bridge.invoke("a3".into(), "ai_chat".into(), r#"{"api_key":"","model":"m","history":[{"role":"user","text":"hi"}]}"#);
-    let (_, v) = wait_result(&mock, "a3");
+    bridge.invoke(
+        "13".into(),
+        "ai_chat".into(),
+        r#"{"api_key":"","model":"m","history":[{"role":"user","text":"hi"}]}"#,
+    );
+    let (_, v) = wait_result(&mock, "13");
     assert_eq!(v["ok"], false);
     assert_eq!(v["status"], "invalid_key");
+}
+
+/// Spec 5.7 at the bridge itself: a call that is not allowed never reaches the engine, and the bridge keeps working.
+#[test]
+fn the_bridge_refuses_what_the_native_allowlist_does_not_allow() {
+    let work = tempfile::tempdir().unwrap();
+    let mock = Arc::new(Mock::default());
+    let bridge =
+        Bridge::start_with(work.path().join("data"), work.path().join("dl"), mock.clone(), DownloaderConfig::default())
+            .expect("backend starts");
+    let refused = |id: &str, cmd: &str, args: &str| -> String {
+        bridge.invoke(id.into(), cmd.into(), args);
+        let (ok, e) = wait_result(&mock, id);
+        assert!(!ok, "{cmd} {args:.60} should have been refused");
+        e["code"].as_str().unwrap().to_string()
+    };
+
+    assert_eq!(refused("21", "no_such_command", "{}"), "unsupported");
+    // Called straight on the native side (no Kotlin, no JavaScript in front): the same answer.
+    assert_eq!(refused("22", "proxy_credentials_restore", r#"{"username":"u","password":"p"}"#), "forbidden");
+    assert_eq!(refused("23", "pause_task", "{"), "bad_json");
+    assert_eq!(refused("24", "list_tasks", "[1]"), "bad_arguments");
+    assert_eq!(refused("not-a-number", "list_tasks", ""), "bad_call");
+    assert_eq!(refused("k:list_tasks:x", "list_tasks", ""), "bad_call");
+    // A folder or a path chosen by the page.
+    assert_eq!(
+        refused("25", "add_file", r#"{"url":"https://e.com/a","name":"a","dir":"/data/data"}"#),
+        "bad_arguments"
+    );
+    assert_eq!(refused("26", "add_file", r#"{"url":"https://e.com/a","name":"../../x"}"#), "bad_arguments");
+    assert_eq!(
+        refused("27", "save_settings", r#"{"settings":{"download_dir":"/data/data/app.nova.android"}}"#),
+        "bad_arguments"
+    );
+    assert_eq!(
+        refused("28", "save_settings", r#"{"settings":{"after_download_command":"sh -c id"}}"#),
+        "bad_arguments"
+    );
+    // A very large argument is refused without harm.
+    let huge = format!(r#"{{"id":"{}"}}"#, "a".repeat(2 * 1024 * 1024));
+    assert_eq!(refused("29", "pause_task", &huge), "args_too_large");
+    let deep = format!("{}1{}", "[".repeat(200_000), "]".repeat(200_000));
+    assert_eq!(refused("30", "ai_chat", &deep), "args_too_large");
+
+    // Nothing was added or changed, and the bridge still answers.
+    bridge.invoke("31".into(), "list_tasks".into(), "");
+    let (ok, tasks) = wait_result(&mock, "31");
+    assert!(ok && tasks.as_array().unwrap().is_empty(), "{tasks}");
+    bridge.invoke("32".into(), "get_settings".into(), "");
+    let (ok, s) = wait_result(&mock, "32");
+    assert!(ok && s["download_dir"].is_null(), "{s}");
+
+    // Kotlin's own call is allowed.
+    bridge.invoke(
+        "k:proxy_credentials_restore:1".into(),
+        "proxy_credentials_restore".into(),
+        r#"{"username":"u","password":"p"}"#,
+    );
+    let (ok, _) = wait_result(&mock, "k:proxy_credentials_restore:1");
+    assert!(ok);
 }

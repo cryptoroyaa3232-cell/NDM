@@ -1,0 +1,45 @@
+[package]
+name = "nova-arman-adapter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Nova: runs the separate ArmanVPN core as a child process and hands out its loopback SOCKS5 endpoint"
+
+# This crate talks to the ArmanVPN core (GPL-3.0) only as a separate program, over its command line, config file and
+# loopback HTTP API. No ArmanVPN source is copied or linked here. Whether NDM may ship that program is a separate,
+# open decision: see docs/ARMAN.md.
+
+[dependencies]
+nova-download-core = { path = "../download-core" }
+getrandom = "0.4.3"
+hex = "0.4.3"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11.3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "process", "fs", "time", "sync", "macros", "io-util"] }
+
+[features]
+# Builds `fake-arman-core`, the stand-in used by the contract tests. Never enabled in an app build.
+fake-core = []
+
+[[bin]]
+name = "fake-arman-core"
+path = "src/bin/fake_arman_core.rs"
+required-features = ["fake-core"]
+
+[dev-dependencies]
+# The crate itself with the feature on, so that `cargo test` builds the fake core.
+nova-arman-adapter = { path = ".", features = ["fake-core"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
+tempfile = "3"
+getrandom = "0.4.3"
+hex = "0.4.3"
+sha2 = "0.11.3"
+serde_json = "1"
+
+[lints]
+workspace = true

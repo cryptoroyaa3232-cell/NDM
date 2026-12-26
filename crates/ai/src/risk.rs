@@ -11,9 +11,11 @@ pub struct Signal {
     pub level: &'static str,
 }
 
-const RUN: &[&str] = &["exe", "msi", "bat", "cmd", "scr", "ps1", "vbs", "js", "jar", "apk", "lnk", "com", "pif", "hta", "dll"];
+const RUN: &[&str] =
+    &["exe", "msi", "bat", "cmd", "scr", "ps1", "vbs", "js", "jar", "apk", "lnk", "com", "pif", "hta", "dll"];
 const DOC: &[&str] = &["pdf", "doc", "docx", "xls", "xlsx", "jpg", "jpeg", "png", "mp4", "mp3", "txt", "zip", "rar"];
-const SHORTENERS: &[&str] = &["bit.ly", "tinyurl.com", "t.co", "goo.gl", "is.gd", "cutt.ly", "rb.gy", "shorturl.at", "ow.ly", "tiny.cc"];
+const SHORTENERS: &[&str] =
+    &["bit.ly", "tinyurl.com", "t.co", "goo.gl", "is.gd", "cutt.ly", "rb.gy", "shorturl.at", "ow.ly", "tiny.cc"];
 
 pub fn signals(raw: &str) -> Vec<Signal> {
     let mut out = Vec::new();
@@ -45,13 +47,13 @@ pub fn signals(raw: &str) -> Vec<Signal> {
     }
     let file = u.path_segments().and_then(|mut s| s.next_back()).unwrap_or("").to_ascii_lowercase();
     let parts: Vec<&str> = file.split('.').collect();
-    if let Some(last) = parts.last().filter(|_| parts.len() > 1) {
-        if RUN.contains(last) {
-            out.push(Signal { code: "runs_code", level: "warn" });
-            // "invoice.pdf.exe": a document name hiding a program
-            if parts.len() > 2 && DOC.contains(&parts[parts.len() - 2]) {
-                out.push(Signal { code: "double_extension", level: "high" });
-            }
+    if let Some(last) = parts.last().filter(|_| parts.len() > 1)
+        && RUN.contains(last)
+    {
+        out.push(Signal { code: "runs_code", level: "warn" });
+        // "invoice.pdf.exe": a document name hiding a program
+        if parts.len() > 2 && DOC.contains(&parts[parts.len() - 2]) {
+            out.push(Signal { code: "double_extension", level: "high" });
         }
     }
     out

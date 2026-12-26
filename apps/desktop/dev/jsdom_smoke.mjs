@@ -193,8 +193,11 @@ check(!/data-ui=|m-nav|\.android/.test(cssText), 'no Android/phone rules left in
 {
   const calls = []; const real = w.__TAURI__.core.invoke;
   w.__TAURI__.core.invoke = (c, a) => { calls.push(c); return c === 'power_action' ? Promise.resolve(null) : real(c, a); };
-  w.confirm = () => true;
-  await w.eval('exitApp()');
+  await w.eval(`state.tasks.set('run', { id: 'run', status: 'downloading', title: 'r', source_url: 'https://x/r', job: { type: 'file' }, dest: 'r', progress: 0, downloaded: 0, total: 1, speed: 0 })`);
+  const quitting = w.eval('exitApp()'); await wait(80);
+  check(!!w.document.querySelector('dialog.ask[open]') && !calls.includes('power_action'), 'quitting with a running download asks first');
+  w.document.querySelector('dialog.ask [data-v="yes"]').click(); await quitting;
+  w.eval("state.tasks.delete('run')");
   check(calls.includes('power_action'), 'the Exit command quits the app');
   check(w.eval('menuDefs()[0].items().some((i) => i.sc === "Ctrl+Q")'), 'Exit is in the first menu');
   w.__TAURI__.core.invoke = real;
@@ -234,7 +237,9 @@ check(!/data-ui=|m-nav|\.android/.test(cssText), 'no Android/phone rules left in
   w.eval('openExport()'); await wait(80);
   check(w.document.querySelector('#export-text').value.split('\n').length >= 2 && /^https?:/.test(w.document.querySelector('#export-text').value), 'the list can be exported as one address per line');
   w.document.querySelector('#export-close').click();
-  await w.eval(`deleteQueue('${qid}')`);
+  const deleting = w.eval(`deleteQueue('${qid}')`); await wait(80);
+  check(w.eval('userQueues().length') === 1 && !!w.document.querySelector('dialog.ask[open]'), 'deleting a queue asks first');
+  w.document.querySelector('dialog.ask [data-v="yes"]').click(); await deleting;
   check(w.eval('userQueues().length') === 0, 'a queue can be deleted (its downloads stay)');
 }
 
@@ -311,6 +316,64 @@ check(!/data-ui=|m-nav|\.android/.test(cssText), 'no Android/phone rules left in
   w.document.querySelector('#ad-yes').click(); await wait(300);
   check(w.__aiDeleted === true && !w.localStorage.getItem('ndm_ai_history_w'), 'deleting the key removes it and the chat history');
   w.document.querySelector('#op-close').click(); await wait(100);
+}
+
+// ---- Questions are really asked, and a download the person already has is warned about
+{
+  const $d = (q) => w.document.querySelector(q);
+  const calls = []; const real = w.__TAURI__.core.invoke;
+  w.__TAURI__.core.invoke = (c, a) => { calls.push([c, a]); return real(c, a); };
+  const called = (name) => calls.filter(([c]) => c === name);
+  const answer = async (v) => { $d(`dialog.ask[open] [data-v="${v}"]`).click(); await wait(450); };
+  const asked = () => !!$d('dialog.ask[open]');
+  for (const d of w.document.querySelectorAll('dialog[open]')) d.close();
+
+  w.eval(`state.tasks.set('old', { id: 'old', status: 'done', title: 'old.zip', source_url: 'https://x/old.zip', job: { type: 'file' }, dest: 'C:/d/old.zip', progress: 1, downloaded: 1, total: 1, speed: 0 }); state.selected = new Set(['old'])`);
+  let pending = w.eval('deleteSelected(true)'); await wait(80);
+  check(asked() && !called('remove_task').length, 'deleting with the file asks before anything happens');
+  await answer('no'); await pending;
+  check(!called('remove_task').length, 'and "cancel" keeps the file');
+  pending = w.eval('deleteSelected(true)'); await wait(80); await answer('yes'); await pending;
+  check(called('remove_task')[0]?.[1].deleteFile === true, 'and "ok" deletes it');
+
+  const paused = { reason: 'same_link', task_id: 'p1', name: 'setup.exe', path: 'C:/d/setup.exe', status: 'paused' };
+  w.__duplicates = () => [paused];
+  const add = async () => { calls.length = 0; w.eval("analyze('https://example.com/setup.exe')"); await wait(150); };
+  await add();
+  check(asked() && !called('analyze_link').length, 'adding a known link warns first');
+  await answer('cancel');
+  check(!called('analyze_link').length && !$d('#dlg-add[open]'), '"cancel" adds nothing');
+  await add(); await answer('resume');
+  check(called('resume_task')[0]?.[1].id === 'p1' && !called('add_file').length, 'the unfinished one can be continued instead');
+  await add(); await answer('add'); await wait(900);
+  check(called('analyze_link').length === 1, '"download again" goes on');
+  $d('#btn-start').click(); await wait(500);
+  check(!asked() && called('add_file').length === 1, 'and the same match is not asked about twice');
+
+  w.__duplicates = (q) => (q.name ? [{ reason: 'on_disk', task_id: null, name: q.name, path: 'C:/d/' + q.name, status: null }] : []);
+  await add(); await wait(900);
+  check(!asked(), 'nothing to say about the link alone');
+  $d('#btn-start').click(); await wait(200);
+  check(asked() && !called('add_file').length, 'a file already in the folder is warned about before it is added');
+  await answer('cancel');
+  check(!called('add_file').length, 'and can be given up');
+
+  w.__duplicates = () => [paused];
+  await w.eval("setUiPref('dup', 'skip')");
+  await add();
+  check(!asked() && !called('analyze_link').length, 'the "skip" setting skips without asking');
+  await w.eval("setUiPref('dup', 'ask')");
+
+  calls.length = 0;
+  w.__emit('handoff-ask', { token: 'h9', url: 'https://f.example/a.zip', name: 'a.zip', size: 5, host: 'f.example', resumable: true, dir: 'C:/d', auto: false, duplicates: [paused] });
+  await wait(300);
+  check(!!$d('#dlg-handoff[open] .dup-note') && !!$d('#hf-resume'), 'a capture from the browser shows the warning too');
+  $d('#hf-resume').click(); await wait(500);
+  check(called('resume_task').length === 1 && !called('handoff_accept').length, 'and can continue the old one');
+
+  check(w.__nativeConfirms === 0, 'window.confirm is never used');
+  w.__duplicates = null;
+  w.__TAURI__.core.invoke = real;
 }
 
 console.log(errors.length ? '\nERRORS:\n' + errors.join('\n') : '\nno errors');

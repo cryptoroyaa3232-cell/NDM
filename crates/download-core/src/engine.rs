@@ -1,8 +1,9 @@
 use crate::error::DownloadError;
 use crate::filename::suggest_filename;
 use crate::limiter::RateLimiter;
-use crate::state::{self, SourceIdentity, state_path, temp_path};
-use crate::url_policy;
+use crate::proxy_auth::{ProxyAuth, ProxyAuthProvider};
+use crate::state::{self, Saved, SourceIdentity, state_path, temp_path};
+use crate::url_policy::{self, GuardedResolver, Lookup, ProxyDnsPolicy, SystemLookup};
 use crate::writer::{self, Block, WriterSetup};
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -11,6 +12,7 @@ use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Response, StatusCode, redirect};
 use std::collections::VecDeque;
 use std::fs::OpenOptions;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
@@ -38,6 +40,9 @@ pub struct DownloaderConfig {
     pub read_timeout: Duration,
     /// Explicit proxy (`http://`, `https://`, `socks5://`, `socks5h://`); `None` uses the system proxy.
     pub proxy: Option<String>,
+    /// What to do with a proxy that resolves destination names itself (`http://`, `https://`, `socks5h://`).
+    /// Refuses domain destinations by default: NDM cannot prove where such a proxy will connect.
+    pub proxy_dns: ProxyDnsPolicy,
 }
 
 impl Default for DownloaderConfig {
@@ -48,6 +53,7 @@ impl Default for DownloaderConfig {
             connect_timeout: Duration::from_secs(15),
             read_timeout: Duration::from_secs(30),
             proxy: None,
+            proxy_dns: ProxyDnsPolicy::FailClosed,
         }
     }
 }
@@ -144,6 +150,8 @@ pub struct Downloader {
     cfg: DownloaderConfig,
     net: Mutex<NetCfg>,
     limiter: Arc<RateLimiter>,
+    lookup: Arc<dyn Lookup>,
+    proxy_auth: RwLock<Option<Arc<dyn ProxyAuthProvider>>>,
 }
 
 fn header_str(h: &HeaderMap, name: header::HeaderName) -> Option<String> {
@@ -168,16 +176,22 @@ fn parse_content_range(v: &str) -> Option<ContentRange> {
 /// One TCP connection per range request is what makes segmented downloads
 /// fast, so HTTP/1.1 is forced: over HTTP/2 every range of one host would be
 /// multiplexed onto a single connection and share its speed limit.
-fn build_client(cfg: &DownloaderConfig, net: &NetCfg) -> Result<Client, DownloadError> {
+fn build_client(
+    cfg: &DownloaderConfig,
+    net: &NetCfg,
+    lookup: &Arc<dyn Lookup>,
+    auth: Option<&ProxyAuth>,
+) -> Result<Client, DownloadError> {
     let (proxy, user_agent) = (net.proxy.as_deref(), net.user_agent.as_str());
     let allow_private = cfg.allow_private_hosts;
+    let proxy_dns = cfg.proxy_dns;
+    let remote_dns = proxy.is_some_and(url_policy::proxy_resolves_remotely);
+    // Every redirect hop goes through `check_redirect`; the resolver below checks the DNS of each hop again when
+    // the connection is made.
     let policy = redirect::Policy::custom(move |attempt| {
-        if attempt.previous().len() >= 10 {
-            return attempt.error("too many redirects");
-        }
-        match url_policy::check_static(attempt.url(), allow_private) {
+        match url_policy::check_redirect(attempt.previous(), attempt.url(), allow_private, remote_dns, proxy_dns) {
             Ok(()) => attempt.follow(),
-            Err(e) => attempt.error(e.to_string()),
+            Err(e) => attempt.error(e),
         }
     });
     let mut builder = Client::builder()
@@ -189,13 +203,23 @@ fn build_client(cfg: &DownloaderConfig, net: &NetCfg) -> Result<Client, Download
         .tcp_keepalive(Duration::from_secs(30))
         .pool_max_idle_per_host(64)
         .redirect(policy);
+    let mut proxy_host = None;
     if let Some(p) = proxy {
         let url = Url::parse(p).map_err(|e| DownloadError::InvalidUrl(format!("bad proxy address: {e}")))?;
         if !matches!(url.scheme(), "http" | "https" | "socks5" | "socks5h") || url.host_str().is_none() {
             return Err(DownloadError::InvalidUrl("proxy must be http://, https://, socks5:// or socks5h://".into()));
         }
-        builder = builder
-            .proxy(reqwest::Proxy::all(p).map_err(|e| DownloadError::InvalidUrl(format!("bad proxy address: {e}")))?);
+        proxy_host = url.host_str().map(str::to_owned);
+        let mut proxy =
+            reqwest::Proxy::all(p).map_err(|e| DownloadError::InvalidUrl(format!("bad proxy address: {e}")))?;
+        if let Some(a) = auth {
+            proxy = proxy.basic_auth(&a.username, &a.password);
+        }
+        builder = builder.proxy(proxy);
+    }
+    if !allow_private {
+        // The resolver that makes the connection is the one that checks the answer: no second, unchecked lookup.
+        builder = builder.dns_resolver(Arc::new(GuardedResolver::new(lookup.clone(), proxy_host.as_deref())));
     }
     #[cfg(feature = "bundled-roots")]
     {
@@ -220,14 +244,27 @@ fn bundled_tls_config() -> Result<rustls::ClientConfig, DownloadError> {
 
 impl Downloader {
     pub fn new(cfg: DownloaderConfig) -> Result<Self, DownloadError> {
+        Self::with_lookup(cfg, Arc::new(SystemLookup))
+    }
+
+    /// Like [`Downloader::new`] with a custom name lookup. Meant for tests that need to control DNS answers; the
+    /// answers are subject to the same checks as the system resolver's.
+    pub fn with_lookup(cfg: DownloaderConfig, lookup: Arc<dyn Lookup>) -> Result<Self, DownloadError> {
         let net = NetCfg {
             proxy: cfg.proxy.clone(),
             user_agent: cfg.user_agent.clone(),
             connect_timeout: cfg.connect_timeout,
             read_timeout: cfg.read_timeout,
         };
-        let client = build_client(&cfg, &net)?;
-        Ok(Self { client: RwLock::new(client), cfg, net: Mutex::new(net), limiter: Arc::new(RateLimiter::default()) })
+        let client = build_client(&cfg, &net, &lookup, None)?;
+        Ok(Self {
+            client: RwLock::new(client),
+            cfg,
+            net: Mutex::new(net),
+            limiter: Arc::new(RateLimiter::default()),
+            lookup,
+            proxy_auth: RwLock::new(None),
+        })
     }
 
     /// The app's HTTP client (proxy, timeouts and TLS roots included), for requests that are not downloads, such
@@ -241,7 +278,14 @@ impl Downloader {
         let mut next = net.clone();
         change(&mut next);
         // Build first: a bad value must leave the working client untouched.
-        let client = build_client(&self.cfg, &next)?;
+        // Credentials are fetched for this build only; the engine keeps no copy of them.
+        let auth = match (&next.proxy, self.proxy_auth.read().ok().and_then(|p| p.clone())) {
+            (Some(_), Some(provider)) => provider
+                .credentials()
+                .map_err(|_| DownloadError::Protocol("proxy credentials are not available".into()))?,
+            _ => None,
+        };
+        let client = build_client(&self.cfg, &next, &self.lookup, auth.as_ref())?;
         *net = next;
         if let Ok(mut slot) = self.client.write() {
             *slot = client;
@@ -271,6 +315,22 @@ impl Downloader {
         self.apply_net(|n| {
             n.proxy = proxy;
             n.user_agent = agent;
+        })
+    }
+
+    /// Sets where proxy credentials come from and rebuilds the client with them. Call it again (or call
+    /// [`Downloader::set_network`]) after the stored credentials change.
+    pub fn set_proxy_auth_provider(&self, provider: Arc<dyn ProxyAuthProvider>) -> Result<(), DownloadError> {
+        let previous = self
+            .proxy_auth
+            .write()
+            .map(|mut slot| slot.replace(provider))
+            .map_err(|_| DownloadError::Protocol("proxy credential source poisoned".into()))?;
+        self.apply_net(|_| {}).inspect_err(|_| {
+            // A failed rebuild leaves the working client and the previous source in place.
+            if let Ok(mut slot) = self.proxy_auth.write() {
+                *slot = previous.clone();
+            }
         })
     }
 
@@ -306,7 +366,19 @@ impl Downloader {
 
     async fn checked_url(&self, url: &str) -> Result<Url, DownloadError> {
         let url = Url::parse(url).map_err(|e| DownloadError::InvalidUrl(e.to_string()))?;
-        url_policy::check_resolved(&url, self.cfg.allow_private_hosts).await?;
+        let proxy = self.net.lock().map(|n| n.proxy.clone()).unwrap_or_else(|p| p.into_inner().proxy.clone());
+        let remote_dns = proxy.as_deref().is_some_and(url_policy::proxy_resolves_remotely);
+        let proxy_host =
+            proxy.as_deref().and_then(|p| Url::parse(p).ok()).and_then(|u| u.host_str().map(str::to_owned));
+        url_policy::check_resolved(
+            &url,
+            self.cfg.allow_private_hosts,
+            &self.lookup,
+            remote_dns,
+            self.cfg.proxy_dns,
+            proxy_host.as_deref(),
+        )
+        .await?;
         Ok(url)
     }
 
@@ -435,6 +507,11 @@ impl Downloader {
         let scoped = DownloadOptions { headers: scope_headers(&opts.headers, &url, &probe.final_url), ..opts.clone() };
         match (probe.total, probe.accepts_ranges) {
             (Some(total), true) if total > 0 => self.download_ranged(&probe, total, dest, &scoped, cancel).await,
+            // A partial file can only be continued with ranges. A server that sends the whole file now (an expired
+            // link's error page, a busy mirror) must not cost what is already on disk.
+            _ if has_partial(dest) => Err(DownloadError::SourceChanged(
+                "the server does not offer to continue this file now; the downloaded part is kept".into(),
+            )),
             _ => self.download_stream(&probe, dest, &scoped, cancel).await,
         }
     }
@@ -453,16 +530,33 @@ impl Downloader {
 
         let mut resumed = false;
         let mut ranges = RangeSet::new(total);
-        if let Some(st) = state::load(&state_file)
-            && source.is_reliable()
-            && st.source == source
-            && std::fs::metadata(&temp).is_ok_and(|m| m.len() == total)
-            && let Ok(set) = RangeSet::from_persisted(total, st.ranges)
-        {
-            resumed = !set.ranges().is_empty();
-            ranges = set;
-        } else {
-            state::remove_all(dest);
+        // What the requests below are held to. It differs from `source` only when resuming on the strength of the
+        // bytes: a validator that already differed once is not one to send in `If-Range`.
+        let mut guard = source.clone();
+        let saved = state::load(&state_file)
+            .filter(|_| std::fs::metadata(&temp).is_ok_and(|m| m.len() == total))
+            .and_then(|st| Some((RangeSet::from_persisted(total, st.ranges).ok()?, st.source)));
+        let keep = match &saved {
+            Some((set, old)) => match source.compare(old) {
+                Saved::Same => true,
+                Saved::Changed => false,
+                // An error here leaves the partial file as it is: not being able to check is not a reason to lose it.
+                Saved::Unsure => self.bytes_unchanged(probe, total, &temp, set.ranges(), opts, cancel).await?,
+            },
+            None => false,
+        };
+        match saved {
+            Some((set, old)) if keep => {
+                if guard.etag != old.etag && source.compare(&old) == Saved::Unsure {
+                    guard.etag = None;
+                }
+                if guard.last_modified != old.last_modified {
+                    guard.last_modified = None;
+                }
+                resumed = !set.ranges().is_empty();
+                ranges = set;
+            }
+            _ => state::remove_all(dest),
         }
 
         let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&temp)?;
@@ -497,7 +591,7 @@ impl Downloader {
                 client: self.client(),
                 url: probe.final_url.clone(),
                 headers: Self::headers(&opts.headers)?,
-                source: source.clone(),
+                source: guard.clone(),
                 max_retries: opts.max_retries,
                 base_delay: opts.retry_base_delay,
                 tx: tx.clone(),
@@ -579,6 +673,91 @@ impl Downloader {
         Ok(DownloadOutcome { path: dest.to_path_buf(), bytes: total, resumed, connections_used: connections })
     }
 
+    /// Compares samples of the partial file with the server's copy, for servers whose validators cannot say whether
+    /// the file is still the same one. `false` means it is not. This is a check of samples, not a proof; an expected
+    /// SHA-256, when there is one, still decides at the end.
+    async fn bytes_unchanged(
+        &self,
+        probe: &Probe,
+        total: u64,
+        temp: &Path,
+        done: &[ByteRange],
+        opts: &DownloadOptions,
+        cancel: &CancellationToken,
+    ) -> Result<bool, DownloadError> {
+        let mut file = std::fs::File::open(temp)?;
+        for sample in check_samples(done) {
+            let mut failures = 0u32;
+            let remote = loop {
+                let attempt = tokio::select! {
+                    _ = cancel.cancelled() => return Err(DownloadError::Cancelled),
+                    r = self.fetch_sample(&probe.final_url, total, sample, &opts.headers) => r,
+                };
+                match attempt {
+                    Ok(bytes) => break bytes,
+                    Err(e) if e.is_retryable() && failures < opts.max_retries => {
+                        failures += 1;
+                        let delay = opts.retry_base_delay * 2u32.saturating_pow(failures - 1);
+                        tokio::select! {
+                            _ = cancel.cancelled() => return Err(DownloadError::Cancelled),
+                            _ = tokio::time::sleep(delay.min(Duration::from_secs(30))) => {}
+                        }
+                    }
+                    Err(e) => return Err(e),
+                }
+            };
+            let mut local = vec![0; (sample.end - sample.start) as usize];
+            file.seek(SeekFrom::Start(sample.start))?;
+            file.read_exact(&mut local)?;
+            if remote.as_deref() != Some(local.as_slice()) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Exactly the bytes of `range`; `None` when the server's file now has another size.
+    async fn fetch_sample(
+        &self,
+        url: &Url,
+        total: u64,
+        range: ByteRange,
+        headers: &[(String, String)],
+    ) -> Result<Option<Vec<u8>>, DownloadError> {
+        let resp = self
+            .client()
+            .get(url.clone())
+            .headers(Self::headers(headers)?)
+            .header(header::RANGE, format!("bytes={}-{}", range.start, range.end - 1))
+            .send()
+            .await?;
+        match resp.status() {
+            StatusCode::PARTIAL_CONTENT => {}
+            StatusCode::OK => return Err(DownloadError::SourceChanged("server ignored the range request".into())),
+            s => return Err(DownloadError::HttpStatus { status: s.as_u16() }),
+        }
+        match header_str(resp.headers(), header::CONTENT_RANGE).and_then(|v| parse_content_range(&v)) {
+            Some((_, Some(t))) if t != total => return Ok(None),
+            Some((Some((a, b)), _)) if a == range.start && b + 1 == range.end => {}
+            _ => return Err(DownloadError::Protocol("missing or invalid Content-Range".into())),
+        }
+        let want = (range.end - range.start) as usize;
+        let mut bytes = Vec::with_capacity(want);
+        let mut stream = resp.bytes_stream();
+        while let Some(piece) = stream.next().await {
+            let piece = piece?;
+            if bytes.len() + piece.len() > want {
+                return Err(DownloadError::Protocol("server sent more data than requested".into()));
+            }
+            self.limiter.acquire(piece.len() as u64).await;
+            bytes.extend_from_slice(&piece);
+        }
+        if bytes.len() != want {
+            return Err(DownloadError::Truncated { expected: want as u64, received: bytes.len() as u64 });
+        }
+        Ok(Some(bytes))
+    }
+
     /// Fallback for servers without Range support: one connection, no resume.
     async fn download_stream(
         &self,
@@ -636,6 +815,44 @@ impl Downloader {
             .map_err(|e| DownloadError::Protocol(format!("finalize panicked: {e}")))??;
         Ok(DownloadOutcome { path: dest.to_path_buf(), bytes: received, resumed: false, connections_used: 1 })
     }
+}
+
+/// True when a ranged download left something to continue.
+fn has_partial(dest: &Path) -> bool {
+    temp_path(dest).is_file() && state::load(&state_path(dest)).is_some_and(|s| !s.ranges.is_empty())
+}
+
+/// Size of one compared sample, and how many are spread over the partial file.
+const CHECK_BYTES: u64 = 64 * 1024;
+const CHECK_SAMPLES: u64 = 8;
+
+/// Where to compare: all of a small partial file, else samples spread evenly over what is on disk, always with its
+/// very first and very last bytes.
+fn check_samples(done: &[ByteRange]) -> Vec<ByteRange> {
+    let have: u64 = done.iter().map(|r| r.end - r.start).sum();
+    if have <= CHECK_BYTES * CHECK_SAMPLES {
+        return done.to_vec();
+    }
+    let mut samples: Vec<ByteRange> = (0..CHECK_SAMPLES - 1)
+        .filter_map(|i| {
+            // The position among the downloaded bytes, turned into a position in the file.
+            let mut at = i * (have / (CHECK_SAMPLES - 1));
+            done.iter().find_map(|r| {
+                let len = r.end - r.start;
+                if at < len {
+                    let start = r.start + at;
+                    Some(ByteRange::new(start, (start + CHECK_BYTES).min(r.end)))
+                } else {
+                    at -= len;
+                    None
+                }
+            })
+        })
+        .collect();
+    if let Some(last) = done.last() {
+        samples.push(ByteRange::new(last.end.saturating_sub(CHECK_BYTES).max(last.start), last.end));
+    }
+    samples
 }
 
 fn split_chunks(missing: &[ByteRange], chunk: u64) -> VecDeque<ByteRange> {
@@ -921,6 +1138,20 @@ mod chunk_tests {
         let left = s.remaining();
         assert_eq!(s.reserve(left + 50), (1000, left));
         assert_eq!(s.reserve(10), (stolen.start, 0));
+    }
+
+    #[test]
+    fn samples_cover_both_ends_of_what_is_on_disk() {
+        use super::{CHECK_BYTES, check_samples};
+        let small = [ByteRange::new(0, 1000), ByteRange::new(5000, 6000)];
+        assert_eq!(check_samples(&small), small);
+        let big = [ByteRange::new(0, 10 << 20), ByteRange::new(50 << 20, (50 << 20) + 100)];
+        let samples = check_samples(&big);
+        assert_eq!(samples.len(), 8);
+        assert_eq!(samples[0], ByteRange::new(0, CHECK_BYTES));
+        assert_eq!(samples[7], ByteRange::new(50 << 20, (50 << 20) + 100));
+        assert!(samples.iter().all(|s| s.end - s.start <= CHECK_BYTES));
+        assert!(samples.iter().all(|s| big.iter().any(|r| r.start <= s.start && s.end <= r.end)));
     }
 
     #[test]

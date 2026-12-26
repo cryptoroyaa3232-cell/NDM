@@ -262,8 +262,13 @@ impl MediaJob {
         match res {
             Resolved::File { url } => {
                 let dest = workdir.join(format!("s{index}.{}", stream.ext));
-                if dest.exists() {
-                    return Ok(dest); // verified complete in an earlier run
+                if let Ok(meta) = std::fs::metadata(&dest) {
+                    // Verified complete in an earlier run. Still reported, or the progress of a continued job would
+                    // start from zero.
+                    if let Some(f) = &on_event {
+                        f(JobEvent::Stream { index, downloaded: meta.len(), total: Some(meta.len()) });
+                    }
+                    return Ok(dest);
                 }
                 let ev = on_event.clone();
                 let progress: nova_download_core::ProgressFn = Arc::new(move |p| {
@@ -278,6 +283,10 @@ impl MediaJob {
                 let ext = if init.is_some() { "mp4" } else { "ts" };
                 let target = workdir.join(format!("s{index}.{ext}"));
                 if target.exists() {
+                    if let Some(f) = &on_event {
+                        let total = segments.len() + usize::from(init.is_some());
+                        f(JobEvent::Segments { index, done: total, total });
+                    }
                     return Ok(target);
                 }
                 let mut jobs: Vec<(PathBuf, String)> = Vec::new();

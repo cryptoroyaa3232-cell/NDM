@@ -1,5 +1,9 @@
 // Browser-only stand-in for the Tauri backend, used by the UI smoke test.
 (() => {
+  // As in the real app: Tauri's dialog plugin replaces confirm() with an async function, so `if (confirm(...))` is
+  // always true. The UI must never rely on it; the tests check this counter.
+  window.__nativeConfirms = 0;
+  window.confirm = () => { window.__nativeConfirms += 1; return Promise.resolve(false); };
   const listeners = {};
   const tasks = [];
   let settings = { language: "fa", theme: "system", download_dir: null, connections: 4, max_concurrent: 3, deep_check: true, allow_reencode: false, cookies_file: null, max_retries: 6, user_agent: "", proxy: "", category_dirs: {}, close_to_tray: false, mark_of_web: true, connect_timeout_secs: 15, read_timeout_secs: 30, chunk_kb: 0, dynamic_split: true, browser: { capture: true, ask_before_start: true, min_size_kb: 0, extensions: ["zip", "iso", "mp4"], excluded_hosts: [], detect_media: true }, speed_limit_kbps: 0, auto_install_tools: true, ui: {}, global_hotkeys: { enabled: false, keys: { show: "Ctrl+Alt+Shift+N", add: "Ctrl+Alt+Shift+A", pause_all: "Ctrl+Alt+Shift+P", resume_all: "Ctrl+Alt+Shift+R" } }, effective_download_dir: "C:\\Users\\me\\Downloads\\Nova" };
@@ -27,8 +31,10 @@
 
   const handlers = {
     get_settings: () => settings,
+    clear_proxy_credentials: () => (window.__settings = settings = { ...settings, proxy_credentials: "none" }),
     save_settings: ({ settings: s }) => (window.__settings = settings = { ...settings, ...s }),
     list_tasks: () => tasks.map((t) => ({ ...t })),
+    find_duplicates: (q) => (window.__duplicates ? window.__duplicates(q) : []),
     analyze_link: async ({ url }) => {
       await new Promise((r) => setTimeout(r, 600));
       if (/^magnet:/i.test(url)) return { kind: "torrent", source: url, name: "Ubuntu 24.04", info_hash: "cab507494d02ebb1178b38f2e9d7be299c86b862", size: null, files: null };

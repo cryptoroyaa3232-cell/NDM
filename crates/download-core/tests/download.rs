@@ -136,28 +136,110 @@ async fn changed_source_never_mixes_old_and_new_bytes() {
     assert_eq!(std::fs::read(&dest).unwrap(), new);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn no_validator_means_no_resume() {
-    let total = 1_500_000usize;
-    let body = pattern(total, 8);
-    let origin = OriginBuilder::new(body.clone()).etag(None).delay_ms(5).start();
-    let dir = tempfile::tempdir().unwrap();
-    let dest = dir.path().join("f.bin");
-    let downloader = dl();
+/// Downloads until more than `at` bytes are on disk, then stops, as the Stop button does.
+async fn stop_after(url: &str, dest: &std::path::Path, at: u64) {
     let cancel = CancellationToken::new();
     let c2 = cancel.clone();
     let o = DownloadOptions {
         progress: Some(Arc::new(move |p: Progress| {
-            if p.downloaded > 300_000 {
+            if p.downloaded > at {
                 c2.cancel();
             }
         })),
+        connections: 2,
         ..opts()
     };
-    let _ = downloader.download(&origin.url("/f.bin"), &dest, &o, &cancel).await;
-    let out = downloader.download(&origin.url("/f.bin"), &dest, &opts(), &CancellationToken::new()).await.unwrap();
-    assert!(!out.resumed);
-    assert_eq!(std::fs::read(&dest).unwrap(), body);
+    let err = dl().download(url, dest, &o, &cancel).await.unwrap_err();
+    assert!(matches!(err, DownloadError::Cancelled), "{err:?}");
+}
+
+const DAY_1: &str = "Mon, 01 Jun 2026 10:00:00 GMT";
+const DAY_2: &str = "Tue, 02 Jun 2026 10:00:00 GMT";
+const SIZE: usize = 3_000_000;
+
+/// A slow enough origin that "stop" lands in the middle of the file.
+fn slow(body: &[u8]) -> OriginBuilder {
+    OriginBuilder::new(body.to_vec()).delay_ms(5)
+}
+
+async fn assert_resumes(origin: &common::Origin, dest: &std::path::Path, body: &[u8]) {
+    origin.clear_log();
+    let out = dl().download(&origin.url("/f.bin"), dest, &opts(), &CancellationToken::new()).await.unwrap();
+    assert!(out.resumed, "it started from the beginning again");
+    assert_eq!(std::fs::read(dest).unwrap(), body);
+    let fetched = origin.requested_bytes(body.len() as u64);
+    assert!(fetched < body.len() as u64, "as much as the whole file was fetched again: {fetched}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resume_without_a_validator_checks_the_bytes_and_continues() {
+    let body = pattern(SIZE, 8);
+    let origin = slow(&body).etag(None).start();
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("f.bin");
+    stop_after(&origin.url("/f.bin"), &dest, 1_500_000).await;
+    assert_resumes(&origin, &dest, &body).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resume_without_a_validator_starts_over_when_the_bytes_differ() {
+    let (old, new) = (pattern(SIZE, 8), pattern(SIZE, 9));
+    let origin = slow(&old).etag(None).start();
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("f.bin");
+    stop_after(&origin.url("/f.bin"), &dest, 1_500_000).await;
+    origin.replace_content(new.clone(), None);
+    let out = dl().download(&origin.url("/f.bin"), &dest, &opts(), &CancellationToken::new()).await.unwrap();
+    assert!(!out.resumed, "same size, other content: nothing old may be kept");
+    assert_eq!(std::fs::read(&dest).unwrap(), new);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resume_survives_a_mirror_with_another_date() {
+    let body = pattern(SIZE, 11);
+    let origin = slow(&body).etag(None).last_modified(DAY_1).start();
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("f.bin");
+    stop_after(&origin.url("/f.bin"), &dest, 1_500_000).await;
+    origin.set_last_modified(DAY_2);
+    assert_resumes(&origin, &dest, &body).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_stops_offering_ranges_does_not_cost_the_downloaded_part() {
+    let body = pattern(SIZE, 12);
+    let origin = slow(&body).start();
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("f.bin");
+    stop_after(&origin.url("/f.bin"), &dest, 1_500_000).await;
+
+    origin.set_ranges(false);
+    let err = dl().download(&origin.url("/f.bin"), &dest, &opts(), &CancellationToken::new()).await.unwrap_err();
+    assert!(matches!(err, DownloadError::SourceChanged(_)), "{err:?}");
+    assert!(!dest.exists());
+    assert!(dir.path().join("f.bin.nova-part").exists(), "the downloaded part was thrown away");
+    assert!(dir.path().join("f.bin.nova-state").exists());
+
+    origin.set_ranges(true);
+    assert_resumes(&origin, &dest, &body).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_that_cannot_be_made_keeps_the_downloaded_part() {
+    let body = pattern(SIZE, 13);
+    let origin = slow(&body).etag(None).start();
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("f.bin");
+    stop_after(&origin.url("/f.bin"), &dest, 1_500_000).await;
+
+    origin.fail_next(1000);
+    let o = DownloadOptions { max_retries: 1, ..opts() };
+    let err = dl().download(&origin.url("/f.bin"), &dest, &o, &CancellationToken::new()).await.unwrap_err();
+    assert!(err.is_retryable(), "{err:?}");
+    assert!(dir.path().join("f.bin.nova-state").exists(), "the downloaded part was thrown away");
+
+    origin.fail_next(0);
+    assert_resumes(&origin, &dest, &body).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

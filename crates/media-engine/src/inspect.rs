@@ -150,6 +150,11 @@ impl MediaEngine {
         &self.tools
     }
 
+    /// Whether a yt-dlp binary is configured (the generic extractor and YouTube-class sites need it).
+    pub fn has_ytdlp(&self) -> bool {
+        self.ytdlp.is_some()
+    }
+
     pub async fn inspect(
         &self,
         url: &str,

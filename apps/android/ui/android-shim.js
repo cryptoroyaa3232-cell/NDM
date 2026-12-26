@@ -14,8 +14,8 @@
 
   /** Everything the Android screens may ask the backend for. Desktop-only commands are deliberately absent. */
   const ALLOWED = new Set([
-    "list_tasks", "add_file", "pause_task", "resume_task", "cancel_task", "remove_task", "resume_interrupted",
-    "get_settings", "save_settings", "analyze_link", "cancel_analyze",
+    "list_tasks", "add_file", "find_duplicates", "pause_task", "resume_task", "cancel_task", "remove_task", "resume_interrupted",
+    "get_settings", "save_settings", "clear_proxy_credentials", "tools_status", "analyze_link", "cancel_analyze", "add_media",
     "grab_start", "grab_status", "grab_files", "grab_cancel", "grab_forget", "grab_queue",
     // Nova AI (optional): the key is added by the phone side, never by the page after it was saved.
     "ai_verify", "ai_chat", "ai_link", "ai_task", "ai_categorize", "ai_cancel", "ai_duplicates", "ai_link_signals",

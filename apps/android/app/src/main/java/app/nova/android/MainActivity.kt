@@ -18,7 +18,10 @@ import android.os.Looper
 import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -29,6 +32,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.lang.ref.WeakReference
 import kotlin.concurrent.thread
@@ -54,13 +58,22 @@ class MainActivity : Activity(), Bridge.Listener {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         web = WebView(this)
         web.setBackgroundColor(Color.TRANSPARENT)
-        web.settings.javaScriptEnabled = true
-        web.settings.domStorageEnabled = true
+        hardenWebView()
         web.addJavascriptInterface(Host(), "NovaHost")
+        web.webChromeClient = object : WebChromeClient() {
+            // No pop-up windows: nothing may open a second page that would also get the bridge.
+            override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean = false
+        }
         web.webViewClient = object : WebViewClient() {
+            /** Only the app's own screens load: any other request (web, files, content://) is answered with an empty 403. */
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                if (BridgeGuard.isAppAsset(request.url.toString())) null
+                else WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val u = request.url
-                if (u.scheme == "http" || u.scheme == "https") {
+                // The page itself never navigates; a link the user taps goes to the browser, not into this WebView.
+                if (request.hasGesture() && (u.scheme == "http" || u.scheme == "https")) {
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, u))
                     } catch (_: ActivityNotFoundException) {
@@ -86,6 +99,30 @@ class MainActivity : Activity(), Bridge.Listener {
         remember(intent)
     }
 
+    /**
+     * The page is trusted only while it is the app's own screens. The bridge object cannot tell which frame calls it,
+     * so the WebView is closed around it: no file or content access, no mixed content, no pop-ups, and every request
+     * for anything but the app's own assets is refused (see `shouldInterceptRequest`); `index.html` also carries a
+     * Content-Security-Policy that forbids frames, objects, forms and network connections.
+     */
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun hardenWebView() {
+        with(web.settings) {
+            javaScriptEnabled = true // the UI is a web page; it is the app's own code
+            domStorageEnabled = true // the AI chat history
+            allowFileAccess = false // the app's assets (file:///android_asset) still load
+            allowContentAccess = false
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            setGeolocationEnabled(false)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         Tracker.panelEnabled = true
@@ -100,7 +137,7 @@ class MainActivity : Activity(), Bridge.Listener {
         }
         started = true
         Bridge.listener = this
-        web.loadUrl("file:///android_asset/ui/index.html")
+        web.loadUrl(BridgeGuard.APP_PAGE)
         Bridge.resumeInterrupted()
     }
 
@@ -195,34 +232,53 @@ class MainActivity : Activity(), Bridge.Listener {
     private inner class Host {
         @JavascriptInterface
         fun invoke(callId: String, cmd: String, args: String) {
-            // "Remove with file" also removes the copy in Downloads (the engine only knows the private copy).
-            var send = args
+            // First of all: is this a command that exists, from a caller that may use it, with arguments of the
+            // right shape and size? Nothing else in here runs, and nothing reaches the core, unless it is.
+            val verdict = BridgeGuard.vet(callId, cmd, args)
+            if (verdict is BridgeGuard.Verdict.Refuse) {
+                Bridge.onResult(verdict.callId, false, verdict.why.json())
+                return
+            }
+            var call = (verdict as BridgeGuard.Verdict.Pass).call
+            val checked = call.args
             // AI calls get the key from the secure store here; the page never holds it after saving.
             if (cmd.startsWith("ai_") && cmd != "ai_cancel" && cmd != "ai_duplicates" && cmd != "ai_link_signals") {
                 try {
-                    val a = JSONObject(args.ifBlank { "{}" })
+                    val a = JSONObject(checked.ifBlank { "{}" })
                     if (a.optString("api_key").isBlank()) SecureStore.load(this@MainActivity)?.let { a.put("api_key", it) }
-                    send = a.toString()
+                    call = call.withArgs(a.toString())
                 } catch (_: Exception) {
                 }
             }
+            // A proxy password typed into the address goes to the Keystore first. If the phone cannot store it
+            // securely, the save is refused and the password is not kept anywhere else.
+            if (cmd == "save_settings" && !ProxyStore.beforeSave(this@MainActivity, checked)) {
+                Bridge.onResult(
+                    callId,
+                    false,
+                    """{"code":"credential_store_failed","message":"The proxy password could not be saved securely, so nothing was saved.","message_fa":"رمز پروکسی به‌صورت امن ذخیره نشد، پس چیزی ذخیره نشد."}""",
+                )
+                return
+            }
+            if (cmd == "clear_proxy_credentials") ProxyStore.delete(this@MainActivity)
+            // "Remove with file" also removes the copy in Downloads (the engine only knows the private copy).
             if (cmd == "remove_task") {
                 try {
-                    val a = JSONObject(args)
+                    val a = JSONObject(checked)
                     if (a.optBoolean("delete_file", false)) Publisher.deleteFile(this@MainActivity, a.getString("id"))
                 } catch (_: Exception) {
                 }
             }
-            Bridge.invoke(callId, cmd, send)
+            Bridge.send(call)
         }
 
         @JavascriptInterface
         fun openFile(id: String, path: String): Boolean {
+            if (!BridgeGuard.validId(id)) return false
             return try {
                 Publisher.open(this@MainActivity, id)?.let { startActivity(it); return true }
-                // Not published (yet): open the copy in the app's own area.
-                val f = File(path)
-                if (!f.isFile) return false
+                // Not published (yet): open the copy in the app's own download area, and only there.
+                val f = BridgeGuard.fileInside(Backend.privateDir(this@MainActivity), path) ?: return false
                 val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.files", f)
                 val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "*/*"
                 val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -236,12 +292,14 @@ class MainActivity : Activity(), Bridge.Listener {
         /** Android's share sheet for a finished file (send it to a chat, another app, a nearby phone…). */
         @JavascriptInterface
         fun shareFile(id: String, path: String): Boolean {
+            if (!BridgeGuard.validId(id)) return false
             return try {
+                val own = BridgeGuard.fileInside(Backend.privateDir(this@MainActivity), path)
                 val uri = Publisher.uriOf(this@MainActivity, id)
-                    ?: File(path).takeIf { it.isFile }?.let { FileProvider.getUriForFile(this@MainActivity, "$packageName.files", it) }
+                    ?: own?.let { FileProvider.getUriForFile(this@MainActivity, "$packageName.files", it) }
                     ?: return false
-                val name = uri.lastPathSegment ?: File(path).name
-                val send = Intent(Intent.ACTION_SEND).setType(Publisher.mimeOf(File(path).name.ifEmpty { name }))
+                val name = uri.lastPathSegment ?: own?.name ?: ""
+                val send = Intent(Intent.ACTION_SEND).setType(Publisher.mimeOf((own?.name ?: "").ifEmpty { name }))
                     .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 startActivity(Intent.createChooser(send, null))
                 true
@@ -261,7 +319,7 @@ class MainActivity : Activity(), Bridge.Listener {
 
         /** Stores the API key encrypted in the Android Keystore. False if the phone could not do it. */
         @JavascriptInterface
-        fun aiSaveKey(key: String): Boolean = key.trim().length >= 8 && SecureStore.save(this@MainActivity, key.trim())
+        fun aiSaveKey(key: String): Boolean = BridgeGuard.validApiKey(key) && SecureStore.save(this@MainActivity, key.trim())
 
         @JavascriptInterface
         fun aiHasKey(): Boolean = SecureStore.has(this@MainActivity)
@@ -273,7 +331,8 @@ class MainActivity : Activity(), Bridge.Listener {
 
         @JavascriptInterface
         fun setSchedule(json: String) {
-            Scheduler.set(this@MainActivity, json)
+            // Only a list of known fields of the right types is stored (see BridgeGuard.vetSchedules).
+            BridgeGuard.vetSchedules(json)?.let { Scheduler.set(this@MainActivity, it) }
         }
 
         @JavascriptInterface
@@ -304,7 +363,8 @@ class MainActivity : Activity(), Bridge.Listener {
 
         @JavascriptInterface
         fun toast(text: String) {
-            main.post { Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show() }
+            val shown = text.take(500)
+            main.post { Toast.makeText(this@MainActivity, shown, Toast.LENGTH_LONG).show() }
         }
 
         @JavascriptInterface
@@ -315,6 +375,7 @@ class MainActivity : Activity(), Bridge.Listener {
 
         @JavascriptInterface
         fun copyText(text: String): Boolean {
+            if (!BridgeGuard.validText(text, 100_000)) return false
             main.post {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("Nova", text))
@@ -369,12 +430,14 @@ class MainActivity : Activity(), Bridge.Listener {
         /** How finished files are organized: "single" or "type" (a folder per kind), inside Download/<base>. */
         @JavascriptInterface
         fun setSaveConfig(mode: String, base: String) {
+            if (!BridgeGuard.validSaveMode(mode) || !BridgeGuard.validFolderText(base)) return
             Publisher.setConfig(this@MainActivity, mode, base)
         }
 
         /** A folder for one download only (a path inside Downloads); empty clears it. */
         @JavascriptInterface
         fun setTaskFolder(id: String, sub: String) {
+            if (!BridgeGuard.validId(id) || !BridgeGuard.validFolderText(sub)) return
             Publisher.setTaskFolder(this@MainActivity, id, sub)
         }
     }

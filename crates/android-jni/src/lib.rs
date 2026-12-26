@@ -6,6 +6,7 @@
 
 mod api;
 pub mod bridge;
+pub mod guard;
 mod jni_bridge;
 
 pub use api::{Core, Request, Task};

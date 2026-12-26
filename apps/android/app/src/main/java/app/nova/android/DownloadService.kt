@@ -10,8 +10,8 @@ import androidx.core.content.ContextCompat
 
 /**
  * Keeps the process (and so the downloads) alive while something is downloading, and owns the panel notification
- * meanwhile. When nothing is left to do it lets go of the foreground state at once: the panel then stays as an
- * ordinary, dismissible summary (queue and finished counts) and the service stops.
+ * meanwhile. When nothing is left to do it lets go of the foreground state at once and stops; the panel stays as a
+ * fixed summary (queue and finished counts) until Exit.
  */
 class DownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -38,7 +38,7 @@ class DownloadService : Service() {
     /** The foreground part is over; keep the panel as a normal notification and stop. */
     fun windDown(s: Snapshot) {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
-        if (Tracker.panelEnabled && (s.queue + s.finished) > 0) Notices.postPanel(this, s) else Notices.cancelPanel(this)
+        if (Tracker.panelEnabled) Notices.postPanel(this, s) else Notices.cancelPanel(this)
         stopSelf()
     }
 
@@ -73,10 +73,9 @@ class DownloadService : Service() {
                 }
             } else if (running != null) {
                 running.windDown(s)
-            } else if (s.queue + s.finished > 0) {
-                Notices.postPanel(c, s)
             } else {
-                Notices.cancelPanel(c)
+                // Also with nothing in the list: the panel does not come and go with the downloads.
+                Notices.postPanel(c, s)
             }
         }
 

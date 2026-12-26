@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -44,6 +46,9 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
+      # The desktop app is its own Cargo project (Tauri), outside the workspace.
+      - run: cargo fmt --check
+        working-directory: apps/desktop/src-tauri
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test:
@@ -52,27 +57,87 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # Runner images are pinned so that the FFmpeg below is the one the tests ran against.
+        include:
+          - { os: ubuntu-24.04, ffmpeg_prefix: "ffmpeg version 6.1" }
+          - { os: windows-2022, ffmpeg_prefix: "ffmpeg version 9.0.1" }
+    env:
+      # A missing or broken FFmpeg/FFprobe is a test FAILURE here, never a silent skip (see nova-testkit).
+      NDM_REQUIRE_FFMPEG: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # The media tests build real HLS/DASH/MP4 fixtures and validate them with FFprobe.
-      - name: Install FFmpeg (Linux)
+      - name: Install FFmpeg (Linux, the distribution package of the pinned image)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-      - name: Install FFmpeg (Windows)
+      - name: Install FFmpeg (Windows, pinned version)
         if: runner.os == 'Windows'
-        run: choco install ffmpeg -y --no-progress
-      - name: Show tool versions
+        run: choco install ffmpeg --version=9.0.1 -y --no-progress --limit-output
+      - name: Show tool versions and check the pin
         shell: bash
         run: |
           rustc --version
           ffmpeg -version | head -n 1
           ffprobe -version | head -n 1
+          # The version of the pin is part of the test setup: a different FFmpeg is a different test.
+          ffmpeg -version | head -n 1 | grep -F "${{ matrix.ffmpeg_prefix }}" || { echo "::error::FFmpeg is not the pinned '${{ matrix.ffmpeg_prefix }}'"; exit 1; }
       - run: cargo test --workspace --locked
+
+  security-tests:
+    name: Security tests (SSRF, DNS, redirect, proxy, Android bridge)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Also part of the workspace run above; named here so that none of them can be dropped without this job failing.
+      - run: cargo test --locked -p nova-download-core --lib url_policy
+      - run: cargo test --locked -p nova-download-core --test ssrf
+      - run: cargo test --locked -p nova-app-core --test proxy_credentials
+      - run: cargo test --locked -p nova-android-jni --lib guard
+      - run: cargo test --locked -p nova-android-jni --test bridge
+      - run: cargo test --locked -p nova-arman-adapter
+
+  arman-core:
+    name: ArmanVPN core contract (Windows, pinned binary)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Downloaded for the test only and not shipped (docs/ARMAN.md). The pin matches CORE_VERSION in the adapter,
+      # which also checks the checksum of the executable itself.
+      - name: Fetch the pinned core
+        shell: bash
+        run: |
+          curl -fsSL -o arman.zip https://github.com/armanlife/arman-vpn-client/releases/download/v1.0.24/Arman-VPN-Windows-x64.zip
+          echo "480de46c7aa07eb5075235f23be8ffe5f199ee5d2c1726a6f8db50eb1e1fb890  arman.zip" | sha256sum -c -
+          unzip -q arman.zip "Arman VPN/core/arman-vpn-core.exe" -d arman
+      - run: cargo test --locked -p nova-arman-adapter --test real_core -- --ignored
+        env:
+          NDM_ARMAN_CORE: ${{ github.workspace }}/arman/Arman VPN/core/arman-vpn-core.exe
+
+  android-ui:
+    name: Android UI (jsdom smoke, lint, platform split)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-save --no-audit --no-fund jsdom@26 eslint@9 globals
+      - run: for f in apps/android/ui/*.js; do node --check "$f"; done
+      - run: npx eslint -c apps/android/dev/eslint.config.mjs apps/android/ui/*.js
+      - run: node apps/android/dev/shim_smoke.mjs
+      - run: node apps/android/dev/split_check.mjs
+
+  audit:
+    name: Dependency audit
+    uses: ./.github/workflows/audit.yml
 
   msrv:
     name: Minimum supported Rust (1.88)

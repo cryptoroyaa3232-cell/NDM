@@ -5,6 +5,7 @@ mod engine;
 mod error;
 mod filename;
 mod limiter;
+mod proxy_auth;
 mod state;
 mod url_policy;
 mod writer;
@@ -16,8 +17,9 @@ pub use engine::{
 pub use error::DownloadError;
 pub use filename::{sanitize_filename, suggest_filename};
 pub use limiter::RateLimiter;
+pub use proxy_auth::{ProxyAuth, ProxyAuthProvider};
 pub use tokio_util::sync::CancellationToken;
-pub use url_policy::is_forbidden_ip;
+pub use url_policy::{Lookup, ProxyDnsPolicy, is_forbidden_ip};
 
 /// Installs the TLS crypto provider. Safe to call repeatedly; call once at
 /// process start before creating a [`Downloader`].

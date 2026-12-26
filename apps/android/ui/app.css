@@ -142,6 +142,10 @@ svg.i.big { inline-size: 44px; block-size: 44px; stroke-width: 1.5; }
 .s-msg.busy { color: var(--accent); background: var(--accent-soft); }
 .s-actions { display: flex; gap: 10px; justify-content: flex-end; margin-block-start: 14px; }
 .s-actions.col { flex-direction: column; }
+.media-list { display: flex; flex-direction: column; gap: 12px; max-block-size: 50vh; overflow-y: auto; }
+.media-item { display: flex; flex-direction: column; gap: 6px; }
+.media-pick { display: flex; align-items: center; gap: 8px; }
+.media-q { inline-size: 100%; min-block-size: 44px; padding-inline: 10px; border-radius: 12px; font: inherit; }
 .s-actions.col .btn { inline-size: 100%; }
 .row-btns { display: flex; gap: 10px; margin-block-start: 10px; }
 .row-btns .btn { flex: 1; }

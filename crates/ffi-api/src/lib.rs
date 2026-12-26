@@ -116,7 +116,9 @@ fn code_of(e: &DownloadError) -> i32 {
     match e {
         DownloadError::Cancelled => ERR_CANCELLED,
         DownloadError::Network(_) | DownloadError::HttpStatus { .. } | DownloadError::Truncated { .. } => ERR_NETWORK,
-        DownloadError::BlockedHost(_) | DownloadError::InvalidUrl(_) => ERR_BLOCKED_HOST,
+        DownloadError::BlockedHost(_) | DownloadError::InvalidUrl(_) | DownloadError::ProxyUnverifiable(_) => {
+            ERR_BLOCKED_HOST
+        }
         DownloadError::Integrity(_) => ERR_INTEGRITY,
         DownloadError::SourceChanged(_) => ERR_SOURCE_CHANGED,
         DownloadError::Io(_) | DownloadError::DestinationExists(_) => ERR_IO,

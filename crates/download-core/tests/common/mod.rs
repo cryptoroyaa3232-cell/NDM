@@ -12,6 +12,7 @@ use std::thread;
 pub struct Content {
     pub body: Vec<u8>,
     pub etag: Option<String>,
+    pub last_modified: Option<String>,
 }
 
 pub struct Origin {
@@ -45,7 +46,7 @@ pub fn pattern(len: usize, seed: u8) -> Vec<u8> {
 impl OriginBuilder {
     pub fn new(body: Vec<u8>) -> Self {
         Self {
-            content: Content { body, etag: Some("\"v1\"".into()) },
+            content: Content { body, etag: Some("\"v1\"".into()), last_modified: None },
             ranges: true,
             fail_first: 0,
             cut_after: 0,
@@ -54,6 +55,10 @@ impl OriginBuilder {
     }
     pub fn etag(mut self, e: Option<&str>) -> Self {
         self.content.etag = e.map(str::to_owned);
+        self
+    }
+    pub fn last_modified(mut self, date: &str) -> Self {
+        self.content.last_modified = Some(date.to_owned());
         self
     }
     pub fn no_ranges(mut self) -> Self {
@@ -103,7 +108,18 @@ impl Origin {
         format!("http://{}{}", self.addr, path)
     }
     pub fn replace_content(&self, body: Vec<u8>, etag: Option<&str>) {
-        *self.state.content.lock().unwrap() = Content { body, etag: etag.map(str::to_owned) };
+        *self.state.content.lock().unwrap() = Content { body, etag: etag.map(str::to_owned), last_modified: None };
+    }
+    /// The same file as another mirror would date it.
+    pub fn set_last_modified(&self, date: &str) {
+        self.state.content.lock().unwrap().last_modified = Some(date.to_owned());
+    }
+    pub fn set_ranges(&self, on: bool) {
+        self.state.ranges.store(on, Ordering::Relaxed);
+    }
+    /// The next `n` responses (other than the probe) end without any body.
+    pub fn fail_next(&self, n: usize) {
+        self.state.fail_first.store(n, Ordering::SeqCst);
     }
     /// Range header values received so far (`-` for requests without one).
     pub fn range_requests(&self) -> Vec<String> {
@@ -166,11 +182,9 @@ fn handle(mut s: TcpStream, st: Arc<State>) {
     let mut status = "200 OK";
     let range = headers.get("range").and_then(|r| parse_range(r, total));
     // If-Range: a stale validator means "send the whole file".
-    let if_range_ok = match (headers.get("if-range"), &content.etag) {
-        (Some(v), Some(e)) => v == e,
-        (Some(_), None) => false,
-        (None, _) => true,
-    };
+    let if_range_ok = headers
+        .get("if-range")
+        .is_none_or(|v| content.etag.as_ref() == Some(v) || content.last_modified.as_ref() == Some(v));
     if st.ranges.load(Ordering::Relaxed)
         && let Some((a, b)) = range
         && if_range_ok
@@ -184,6 +198,9 @@ fn handle(mut s: TcpStream, st: Arc<State>) {
     }
     if let Some(e) = &content.etag {
         head.push_str(&format!("ETag: {e}\r\n"));
+    }
+    if let Some(d) = &content.last_modified {
+        head.push_str(&format!("Last-Modified: {d}\r\n"));
     }
     let resp = format!("HTTP/1.1 {status}\r\n{head}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
     if s.write_all(resp.as_bytes()).is_err() {

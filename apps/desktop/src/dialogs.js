@@ -20,6 +20,60 @@ document.addEventListener("cancel", (e) => { if (e.target.tagName === "DIALOG") 
 const dlgBtns = (...b) => `<div class="dlg-actions">${b.join("")}</div>`;
 const btn = (id, cls, label, ico = "") => `<button class="${cls}" type="button" id="${id}">${ico ? icon(ico) : ""}<span>${esc(label)}</span></button>`;
 
+/* ---------------- questions ---------------- */
+
+// Not window.confirm: in the app Tauri's dialog plugin replaces it with an async function, so `if (confirm(...))` was
+// always true and nothing was really asked.
+
+/** Resolves to the id of the chosen button, or null when the dialog is dismissed. The first button has the focus. */
+function askUser(message, choices) {
+  return new Promise((resolve) => {
+    const d = document.createElement("dialog");
+    d.className = "ask";
+    d.innerHTML = `<div class="dlg-body"><p class="ask-text" dir="auto">${esc(message)}</p>${dlgBtns(...choices.map((c) => `<button type="button" class="${c.cls || "ghost"}" data-v="${c.id}"><span>${esc(c.label)}</span></button>`))}</div>`;
+    let answer = null;
+    d.addEventListener("click", (e) => { const b = e.target.closest("button[data-v]"); if (b) { answer = b.dataset.v; closeDialog(d); } });
+    d.addEventListener("close", () => { d.remove(); resolve(answer); }, { once: true });
+    document.body.append(d);
+    openDialog(d);
+  });
+}
+const confirmUser = async (message) =>
+  (await askUser(message, [{ id: "no", label: t("cancel") }, { id: "yes", label: t("ok"), cls: "primary" }])) === "yes";
+
+/* ---------------- downloads the person already has ---------------- */
+
+const findDuplicates = async (query) => {
+  try { return (await invoke("find_duplicates", query)) || []; } catch { return []; }   // a warning never blocks adding
+};
+const unfinishedOf = (found) => found.find((d) => d.task_id && (d.status === "paused" || d.status === "failed"));
+
+/**
+ * Asks before adding what the person already has. True: go on and add. `seen` keeps what was already accepted during
+ * this add, so that one download is not asked about twice.
+ */
+async function passDuplicates(query, seen = new Set()) {
+  const policy = uiPref("dup");
+  if (policy === "rename") return true;
+  const found = (await findDuplicates(query)).filter((d) => !seen.has(d.path));
+  if (!found.length) return true;
+  if (policy === "skip") { toast(t("dup_skipped")); return false; }
+  const old = unfinishedOf(found);
+  const done = found.find((d) => d.task_id && d.status === "done");
+  const shown = old || done || found[0];
+  const choices = [{ id: "cancel", label: t("cancel") }];
+  if (old) choices.push({ id: "resume", label: t("dup_resume"), cls: "primary" });
+  else if (done) choices.push({ id: "show", label: t("dup_show") });
+  choices.push({ id: "add", label: t("dup_again"), cls: old ? "ghost" : "primary" });
+  const answer = await askUser(`${t("dup_q_" + shown.reason, { n: shown.name, p: shown.path })}\n${t("dup_keeps")}`, choices);
+  if (answer === "add") { found.forEach((d) => seen.add(d.path)); return true; }
+  try {
+    if (answer === "resume") await invoke("resume_task", { id: old.task_id });
+    if (answer === "show") await invoke("reveal_task", { id: done.task_id });
+  } catch (e) { toast(errText(e), true); }
+  return false;
+}
+
 /* ---------------- add link ---------------- */
 
 async function openAddUrl(prefill = "") {
@@ -55,12 +109,8 @@ async function openAddUrl(prefill = "") {
 
 async function analyze(url) {
   const body = $("#add-body");
-  const dup = [...state.tasks.values()].find((x) => x.source_url === url);
-  if (dup) {
-    const policy = uiPref("dup");
-    if (policy === "skip") { closeDialog($("#dlg-add")); return toast(t("dup_skipped")); }
-    if (policy === "ask" && !confirm(t("dup_confirm", { n: dup.title }))) { closeDialog($("#dlg-add")); return; }
-  }
+  const seen = new Set();
+  if (!(await passDuplicates({ url }, seen))) return closeDialog($("#dlg-add"));
   const seq = ++state.analyzeSeq;
   body.innerHTML = `<h2 class="dlg-title"><span class="spinner"></span> ${esc(t("analyzing"))}</h2>
     <p class="dlg-sub" dir="ltr" style="text-align:start">${esc(url)}</p>${dlgBtns(btn("btn-abort", "ghost", t("cancel")))}`;
@@ -69,7 +119,7 @@ async function analyze(url) {
   try {
     const result = await invoke("analyze_link", { url });
     if (seq !== state.analyzeSeq) return;
-    renderAnalysis(url, result);
+    renderAnalysis(url, result, seen);
   } catch (e) {
     if (seq !== state.analyzeSeq) return;
     if (e && e.code === "auth_required") return askCredentials(url);
@@ -169,7 +219,7 @@ async function rememberDir(dir) {
   await setUiPref("recentDirs", list);
 }
 
-function renderAnalysis(url, result) {
+function renderAnalysis(url, result, seen = new Set()) {
   const body = $("#add-body");
   if (result.kind === "torrent") {
     body.innerHTML = `<h2 class="dlg-title"><span class="ico" style="--fc:${kindColor("torrent")};inline-size:34px;block-size:34px">${icon("net")}</span>${esc(t("tor_info"))}</h2>
@@ -202,6 +252,7 @@ function renderAnalysis(url, result) {
     const add = (later) => async () => {
       const name = $("#fi-name").value.trim() || result.name;
       const dir = $("#fi-dir").value || null;
+      if (!(await passDuplicates({ url: result.url, name, size: result.size || null, dir }, seen))) return closeDialog($("#dlg-add"));
       try { const id = await invoke("add_file", { url: result.url, name, dir }); await rememberDir(dir); await finishAdd(id, later); } catch (e) { toast(errText(e), true); }
     };
     wireSaveTo();
@@ -274,12 +325,24 @@ function openBatch(prefill = "") {
     if (!urls.length) return toast(t("err_empty_url"), true);
     $("#batch-go").disabled = true; $("#batch-bar").hidden = false;
     const policy = $("#batch-policy").value;
-    let ok = 0, fail = 0;
+    let ok = 0, fail = 0, skipped = 0, dupAnswer = null;
+    // One question for the whole list, at the first download the person already has.
+    const wanted = async (query) => {
+      const policy = uiPref("dup");
+      if (policy === "rename") return true;
+      const found = await findDuplicates(query);
+      if (!found.length) return true;
+      if (policy === "skip") return false;
+      dupAnswer ??= (await askUser(t("dup_q_batch", { n: found[0].name }), [{ id: "skip", label: t("dup_skip_all") }, { id: "add", label: t("dup_add_all"), cls: "primary" }])) || "skip";
+      return dupAnswer === "add";
+    };
     for (const [i, url] of urls.entries()) {
       $("#batch-note").textContent = t("batch_progress", { i: num(i + 1, 0), n: num(urls.length, 0) });
       $("#batch-bar > i").style.setProperty("--p", `${Math.round((i / urls.length) * 100)}%`);
       try {
         const r = await invoke("analyze_link", { url });
+        const query = r.kind === "file" ? { url: r.url, name: r.name, size: r.size || null } : { url: (r.info && r.info.source_url) || url };
+        if (!(await wanted(query))) { skipped++; continue; }
         if (r.kind === "file") await invoke("add_file", { url: r.url, name: r.name });
         else {
           const items = r.info.items.map((it) => ({ it, o: pickByPolicy(it.options, policy) })).filter((x) => x.o);
@@ -291,7 +354,7 @@ function openBatch(prefill = "") {
     }
     $("#batch-bar > i").style.setProperty("--p", "100%");
     closeDialog($("#dlg-batch"));
-    toast(t("batch_done", { ok: num(ok, 0), fail: num(fail, 0) }), fail > 0 && ok === 0);
+    toast(t("batch_done", { ok: num(ok, 0), fail: num(fail, 0) }) + (skipped ? ` ${t("dup_batch_skipped", { n: num(skipped, 0) })}` : ""), fail > 0 && ok === 0);
   };
   $("#batch-text").focus();
 }
@@ -488,10 +551,13 @@ function renderOptPane(tab, pane) {
   } else if (tab === "net") {
     const preset = UA_PRESETS.some(([v]) => v === s.user_agent) ? s.user_agent : "__custom";
     pane.innerHTML = `${title("opt_net")}
-      <div class="row-s" style="align-items:flex-start"><div style="flex:1"><div class="row-title">${esc(t("set_proxy"))}</div><p class="row-desc">${esc(t("set_proxy_d"))}</p><input type="text" id="o-proxy" dir="ltr" spellcheck="false" placeholder="socks5://127.0.0.1:1080" value="${esc(s.proxy)}" style="margin-top:6px"></div></div>
+      <div class="row-s" style="align-items:flex-start"><div style="flex:1"><div class="row-title">${esc(t("set_proxy"))}</div><p class="row-desc">${esc(t("set_proxy_d"))}</p><input type="text" id="o-proxy" dir="ltr" spellcheck="false" placeholder="socks5://127.0.0.1:1080" value="${esc(s.proxy)}" style="margin-top:6px">${proxyCredHtml()}</div></div>
       <div class="row-s" style="align-items:flex-start"><div style="flex:1"><div class="row-title">${esc(t("set_ua"))}</div><p class="row-desc">${esc(t("set_ua_d"))}</p>
         <select id="o-ua-preset" style="margin:6px 0">${UA_PRESETS.map(([v, l]) => `<option value="${esc(v)}" ${preset === v ? "selected" : ""}>${esc(l.startsWith("preset_") ? t(l) : l)}</option>`).join("")}<option value="__custom" ${preset === "__custom" ? "selected" : ""}>${esc(t("preset_ua_custom"))}</option></select>
         <input type="text" id="o-ua" dir="ltr" spellcheck="false" value="${esc(s.user_agent)}" placeholder="Nova"></div></div>${close}`;
+    $("#o-proxy-cred-clear")?.addEventListener("click", async () => {
+      try { state.settings = await invoke("clear_proxy_credentials"); $("#o-proxy-cred")?.remove(); toast(t("proxy_cred_remove")); } catch (e) { toast(errText(e), true); }
+    });
     bind("#o-proxy", async (e) => { if (!(await saveSettings({ proxy: e.target.value.trim() }))) e.target.value = state.settings.proxy; else { e.target.value = state.settings.proxy; toast(state.settings.proxy ? t("proxy_set") : t("proxy_off")); } });
     bind("#o-ua-preset", (e) => { if (e.target.value !== "__custom") { q("#o-ua").value = e.target.value; saveSettings({ user_agent: e.target.value }); } else q("#o-ua").focus(); });
     bind("#o-ua", async (e) => { await saveSettings({ user_agent: e.target.value.trim() }); e.target.value = state.settings.user_agent; });
@@ -614,15 +680,34 @@ let handoffOpen = null;
 function showNextHandoff() {
   if (handoffOpen || !handoffQueue.length) return;
   const p = (handoffOpen = handoffQueue.shift());
+  const finish = () => { handoffOpen = null; setTimeout(showNextHandoff, 250); };
+  const dups = p.duplicates || [];
+  const policy = uiPref("dup");
+  if (dups.length && policy === "skip") {
+    invoke("handoff_dismiss", { token: p.token }).catch(() => {});
+    toast(t("dup_skipped"));
+    return finish();
+  }
+  // "Keep both", and the person does not want to be asked about captures either: nothing to show.
+  if (dups.length && policy === "rename" && p.auto) {
+    invoke("handoff_accept", { token: p.token, name: null }).then(() => toast(t("hf_added", { name: p.name })), (e) => toast(errText(e), true));
+    return finish();
+  }
+  const old = unfinishedOf(dups);
+  const warning = !dups.length || policy === "rename" ? "" :
+    `<div class="err-box dup-note"><p class="ask-text" dir="auto">${esc(`${t("dup_q_" + dups[0].reason, { n: dups[0].name, p: dups[0].path })}\n${t("dup_keeps")}`)}</p>${old ? btn("hf-resume", "ghost", t("dup_resume"), "play") : ""}</div>`;
   const size = p.size ? fmtBytes(p.size) : t("hf_unknown");
   const note = p.resumable == null ? "" : `<p class="row-desc">${esc(t(p.resumable ? "hf_resumable" : "hf_not_resumable"))}</p>`;
   $("#handoff-body").innerHTML = `<h3 class="dlg-title">${esc(t("hf_title"))}</h3>
     <div class="row-s"><div style="flex:1"><div class="row-title">${esc(t("hf_name"))}</div><input type="text" id="hf-name" dir="ltr" spellcheck="false" value="${esc(p.name)}" style="inline-size:100%;margin-top:6px"></div></div>
-    <dl class="kv"><dt>${esc(t("hf_size"))}</dt><dd>${esc(size)}</dd><dt>${esc(t("hf_from"))}</dt><dd class="ltr">${esc(p.host)}</dd><dt>${esc(t("hf_save"))}</dt><dd class="ltr">${esc(p.dir)}</dd></dl>${note}
+    <dl class="kv"><dt>${esc(t("hf_size"))}</dt><dd>${esc(size)}</dd><dt>${esc(t("hf_from"))}</dt><dd class="ltr">${esc(p.host)}</dd><dt>${esc(t("hf_save"))}</dt><dd class="ltr">${esc(p.dir)}</dd></dl>${note}${warning}
     ${dlgBtns(btn("hf-cancel", "ghost", t("cancel")), btn("hf-start", "primary", t("hf_start"), "download"))}`;
   const dlgEl = $("#dlg-handoff");
   let answered = false;
-  const finish = () => { handoffOpen = null; setTimeout(showNextHandoff, 250); };
+  if ($("#hf-resume")) $("#hf-resume").onclick = async () => {
+    try { await invoke("resume_task", { id: old.task_id }); } catch (e) { toast(errText(e), true); }
+    closeDialog(dlgEl);   // closing dismisses the captured request
+  };
   $("#hf-start").onclick = async () => {
     answered = true;
     try { await invoke("handoff_accept", { token: p.token, name: $("#hf-name").value.trim() || null }); toast(t("hf_added", { name: $("#hf-name").value.trim() || p.name })); }
@@ -641,4 +726,12 @@ function wireHandoff() {
   tauri.event.listen("handoff-error", (e) => toast(e.payload.code === "blocked_host" ? t("hf_blocked") : (e.payload.detail || e.payload.code), true));
   // A page or stream address: reuse the normal "add link" flow, which analyses it with the media engine.
   tauri.event.listen("handoff-media", async (e) => { await openAddUrl(e.payload.url); $("#add-ok")?.click(); });
+}
+
+/** What the page may know about the proxy password: only whether one is stored. */
+function proxyCredHtml() {
+  const st = state.settings.proxy_credentials;
+  if (st === "saved") return `<p class="row-desc" id="o-proxy-cred">${esc(t("proxy_cred_saved"))} <button type="button" class="btn ghost sm" id="o-proxy-cred-clear">${esc(t("proxy_cred_remove"))}</button></p>`;
+  if (st === "needs_reentry") return `<p class="row-desc" id="o-proxy-cred">${esc(t("proxy_cred_reenter"))}</p>`;
+  return "";
 }

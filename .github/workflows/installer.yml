@@ -66,14 +66,12 @@ jobs:
           done
           ls -la apps/desktop/src-tauri/resources
       - name: Browser extension (Chrome/Edge and Firefox packages)
-        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
           (cd extensions/browser && node --test && node build.mjs)
           cp extensions/browser/dist/nova-extension-chrome.zip extensions/browser/dist/nova-extension-firefox.zip apps/desktop/src-tauri/resources/
       - name: Native messaging host (nova-host.exe)
-        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail

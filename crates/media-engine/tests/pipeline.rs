@@ -1,6 +1,6 @@
 use nova_download_core::{CancellationToken, Downloader, DownloaderConfig};
 use nova_media_engine::*;
-use nova_testkit::{DirServer, ffmpeg, have_ffmpeg, make_fixtures};
+use nova_testkit::{DirServer, ffmpeg, ffmpeg_in, have_ffmpeg, make_fixtures};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -199,28 +199,37 @@ async fn dash_stream_is_detected_downloaded_and_muxed() {
     let src = tempfile::tempdir().unwrap();
     make_fixtures(src.path());
     let d = src.path();
-    let p = |n: &str| d.join(n).to_string_lossy().into_owned();
-    ffmpeg(&[
-        "-i",
-        &p("muxed.mp4"),
-        "-map",
-        "0:v",
-        "-map",
-        "0:a",
-        "-c:v",
-        "libx264",
-        "-c:a",
-        "aac",
-        "-f",
-        "dash",
-        "-seg_duration",
-        "1",
-        "-use_timeline",
-        "1",
-        "-use_template",
-        "1",
-        &p("manifest.mpd"),
-    ]);
+    // Run inside the fixture folder with relative names. The DASH muxer writes its segments "next to the manifest" by
+    // looking for `/` in the output path; an absolute Windows path (`C:\\...`) has none, so the segments used to land
+    // in the working directory and the server answered 404 (MediaError::Unavailable) for them.
+    ffmpeg_in(
+        d,
+        &[
+            "-i",
+            "muxed.mp4",
+            "-map",
+            "0:v",
+            "-map",
+            "0:a",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            "-f",
+            "dash",
+            "-seg_duration",
+            "1",
+            "-use_timeline",
+            "1",
+            "-use_template",
+            "1",
+            "manifest.mpd",
+        ],
+    );
+    // If this fails, the fixture (not the engine) is wrong.
+    let segments =
+        std::fs::read_dir(d).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "m4s")).count();
+    assert!(d.join("manifest.mpd").is_file() && segments >= 2, "DASH fixture incomplete: {segments} segments in {d:?}");
     let server = DirServer::start(d.to_path_buf());
     let e = engine();
     let info =
@@ -320,4 +329,67 @@ async fn unsupported_pages_fail_with_a_clear_code() {
     let err =
         e.inspect(&server.url("page.html"), &InspectOptions::default(), &CancellationToken::new()).await.unwrap_err();
     assert!(matches!(err, MediaError::Tool(_) | MediaError::UnsupportedSource), "{err:?}");
+}
+
+/// Stop, then continue: a stream that was already complete must show up as downloaded, or the progress bar starts
+/// from zero although nothing is fetched again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_continued_job_reports_the_streams_it_already_has() {
+    let src = tempfile::tempdir().unwrap();
+    let server = DirServer::start(src.path().to_path_buf());
+    let video = |source| PlannedStream {
+        role: StreamRole::Video,
+        source,
+        headers: vec![],
+        ext: "mp4".into(),
+        expect_video: true,
+        expect_audio: false,
+        est_size: None,
+    };
+    // The audio is missing on the server, so the job ends right after the video stream was looked at.
+    let audio = PlannedStream {
+        role: StreamRole::Audio,
+        source: StreamSource::Progressive { url: server.url("gone.m4a") },
+        ext: "m4a".into(),
+        expect_video: false,
+        expect_audio: true,
+        ..video(StreamSource::Progressive { url: String::new() })
+    };
+    let segments = vec![server.url("1.ts"), server.url("2.ts")];
+    for (source, saved) in [
+        (StreamSource::Progressive { url: server.url("video.mp4") }, "s0.mp4"),
+        (StreamSource::Segments { init: None, segments }, "s0.ts"),
+    ] {
+        let progressive = matches!(source, StreamSource::Progressive { .. });
+        let plan = DownloadPlan {
+            title: "t".into(),
+            streams: vec![video(source), audio.clone()],
+            output_ext: "mp4".into(),
+            expected_duration: None,
+            mux: MuxPolicy::default(),
+        };
+        let out = tempfile::tempdir().unwrap();
+        let dest = out.path().join("x.mp4");
+        let work = out.path().join("x.mp4.nova-work");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join(saved), vec![0u8; 1000]).unwrap();
+
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&events);
+        let on_event: JobEventFn = Arc::new(move |e| seen.lock().unwrap().push(e));
+        let err = engine()
+            .job(JobSettings::default())
+            .run(&plan, &dest, Some(on_event), &CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, MediaError::AudioStreamMissing), "{err:?}");
+
+        let events = events.lock().unwrap();
+        let reported = events.iter().any(|e| match e {
+            JobEvent::Stream { index: 0, downloaded: 1000, total: Some(1000) } => progressive,
+            JobEvent::Segments { index: 0, done: 2, total: 2 } => !progressive,
+            _ => false,
+        });
+        assert!(reported, "the finished stream was not reported: {events:?}");
+    }
 }

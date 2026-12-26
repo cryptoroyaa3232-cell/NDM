@@ -44,12 +44,15 @@ pub(crate) fn make(downloader: Arc<nova_download_core::Downloader>) -> AiState {
 #[tauri::command]
 pub(crate) async fn ai_call(state: State<'_, AppState>, cmd: String, args: Value) -> CmdResult<Value> {
     let mut args = args;
-    if !nova_app_core::ai_bridge::is_local(&cmd) && args["api_key"].as_str().is_none_or(|k| k.trim().is_empty()) {
-        if let Some(key) = state.ai.vault.load().ok().flatten() {
-            args["api_key"] = json!(key);
-        }
+    if !nova_app_core::ai_bridge::is_local(&cmd)
+        && args["api_key"].as_str().is_none_or(|k| k.trim().is_empty())
+        && let Some(key) = state.ai.vault.load().ok().flatten()
+    {
+        args["api_key"] = json!(key);
     }
-    Ok(nova_app_core::ai_bridge::command(&state.ai.ai, &cmd, args).await.unwrap_or_else(|| json!({ "ok": false, "status": "bad_request", "message": "unknown command" })))
+    Ok(nova_app_core::ai_bridge::command(&state.ai.ai, &cmd, args)
+        .await
+        .unwrap_or_else(|| json!({ "ok": false, "status": "bad_request", "message": "unknown command" })))
 }
 
 fn key_err(e: String) -> AppError {

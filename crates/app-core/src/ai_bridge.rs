@@ -162,7 +162,13 @@ mod tests {
         let a = ai();
         let r = command(&a, "ai_verify", json!({})).await.unwrap();
         assert_eq!(r["data"]["status"], "invalid_key");
-        let c = command(&a, "ai_chat", json!({ "api_key": "", "model": "m", "history": [{ "role": "user", "text": "hi" }] })).await.unwrap();
+        let c = command(
+            &a,
+            "ai_chat",
+            json!({ "api_key": "", "model": "m", "history": [{ "role": "user", "text": "hi" }] }),
+        )
+        .await
+        .unwrap();
         assert_eq!(c["ok"], false);
         assert_eq!(c["status"], "invalid_key");
         let bad = command(&a, "ai_chat", json!({ "nonsense": 1 })).await.unwrap();

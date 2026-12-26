@@ -36,10 +36,34 @@ impl SourceIdentity {
         self.etag.as_deref().filter(|e| !e.starts_with("W/"))
     }
 
+    /// What the validators alone say about data saved from `old`, now that the server reports `self`.
+    pub fn compare(&self, old: &Self) -> Saved {
+        if old.total != self.total {
+            return Saved::Changed;
+        }
+        if self.is_reliable() && old == self {
+            return Saved::Same;
+        }
+        match (old.strong_etag(), self.strong_etag()) {
+            (Some(a), Some(b)) if a != b => Saved::Changed,
+            // No validator at all, or only another mirror's date: they cannot tell. The bytes can.
+            _ => Saved::Unsure,
+        }
+    }
+
     /// Value for the `If-Range` header, if a validator exists.
     pub fn if_range(&self) -> Option<&str> {
         self.strong_etag().or(self.last_modified.as_deref())
     }
+}
+
+/// Whether a partial file still belongs to the remote file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Saved {
+    Same,
+    Changed,
+    /// Only comparing bytes can decide.
+    Unsure,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

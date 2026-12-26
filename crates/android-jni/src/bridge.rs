@@ -36,15 +36,44 @@ impl EventSink for Sink {
     }
 }
 
+/// The media tools of a phone. There is no FFmpeg on Android: it works only if the APK ships FFmpeg and FFprobe as
+/// native libraries (`lib/<abi>/libffmpeg.so` and `libffprobe.so`, extracted to disk so they can be run). Without them
+/// the plain names are used, which do not exist on a phone, so media downloads report that the tool is missing and the
+/// UI says so before the user starts. There is no yt-dlp on a phone, so sites that need it are not supported.
+pub fn android_tools(native_lib_dir: Option<&std::path::Path>) -> ToolPaths {
+    let pick = |lib: &str, name: &str| {
+        native_lib_dir.map(|d| d.join(lib)).filter(|p| p.is_file()).unwrap_or_else(|| name.into())
+    };
+    ToolPaths {
+        ffmpeg: pick("libffmpeg.so", "ffmpeg"),
+        ffprobe: pick("libffprobe.so", "ffprobe"),
+        ytdlp: None,
+        deno: None,
+    }
+}
+
 pub struct Bridge {
     rt: tokio::runtime::Runtime,
     core: Arc<Core>,
     notifier: Arc<dyn Notifier>,
+    /// Commands that exist only once their feature is switched on (none yet; see `guard`).
+    features: crate::guard::Features,
 }
 
 impl Bridge {
     pub fn start(data_dir: PathBuf, downloads_dir: PathBuf, notifier: Arc<dyn Notifier>) -> Result<Self, AppError> {
         Self::start_with(data_dir, downloads_dir, notifier, DownloaderConfig::default())
+    }
+
+    /// Like `start`, looking for FFmpeg among the app's native libraries (see [`android_tools`]).
+    pub fn start_in(
+        data_dir: PathBuf,
+        downloads_dir: PathBuf,
+        notifier: Arc<dyn Notifier>,
+        native_lib_dir: Option<PathBuf>,
+    ) -> Result<Self, AppError> {
+        let tools = android_tools(native_lib_dir.as_deref());
+        Self::start_with_tools(data_dir, downloads_dir, notifier, DownloaderConfig::default(), tools)
     }
 
     /// Like `start`, with a custom network configuration (tests allow `127.0.0.1`; the app never does).
@@ -54,6 +83,17 @@ impl Bridge {
         notifier: Arc<dyn Notifier>,
         config: DownloaderConfig,
     ) -> Result<Self, AppError> {
+        Self::start_with_tools(data_dir, downloads_dir, notifier, config, android_tools(None))
+    }
+
+    /// Like `start_with`, with the media tools given.
+    pub fn start_with_tools(
+        data_dir: PathBuf,
+        downloads_dir: PathBuf,
+        notifier: Arc<dyn Notifier>,
+        config: DownloaderConfig,
+        tools: ToolPaths,
+    ) -> Result<Self, AppError> {
         nova_download_core::init_tls();
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(3)
@@ -61,8 +101,6 @@ impl Bridge {
             .enable_all()
             .build()
             .map_err(|e| AppError::other("runtime_failed", e.to_string()))?;
-        // No FFmpeg or yt-dlp on a phone: links to streaming sites report that instead of crashing.
-        let tools = ToolPaths { ffmpeg: "ffmpeg".into(), ffprobe: "ffprobe".into(), ytdlp: None, deno: None };
         let core = Core::start(
             data_dir,
             downloads_dir,
@@ -71,15 +109,22 @@ impl Bridge {
             Arc::new(Sink(Arc::clone(&notifier))),
             config,
         )?;
-        Ok(Self { rt, core: Arc::new(core), notifier })
+        Ok(Self { rt, core: Arc::new(core), notifier, features: crate::guard::Features::product() })
     }
 
     /// Runs a command without blocking the caller; the answer arrives through the notifier.
+    ///
+    /// Every call is checked first ([`crate::guard::check`]): an unknown command, a command the caller may not use,
+    /// arguments that are not valid JSON, too large, too deep or of the wrong shape are answered with an error
+    /// and never reach the engine.
     pub fn invoke(&self, call_id: String, cmd: String, args_json: &str) {
-        let args: Value = if args_json.trim().is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_str(args_json).unwrap_or(Value::Null)
+        let args = match crate::guard::check(&call_id, &cmd, args_json, &self.features) {
+            Ok(v) => v,
+            Err(e) => {
+                let id: String = call_id.chars().take(80).collect();
+                self.notifier.result(&id, false, &serde_json::to_string(&e).unwrap_or_default());
+                return;
+            }
         };
         let (core, notifier) = (Arc::clone(&self.core), Arc::clone(&self.notifier));
         self.rt.spawn(async move {

@@ -30,9 +30,12 @@ object Backend {
     @Synchronized
     fun ensureStarted(c: Context): Boolean {
         val app = c.applicationContext
-        val ok = Bridge.start(File(app.filesDir, "data").absolutePath, privateDir(app).absolutePath)
+        // FFmpeg, when the APK ships it, sits among the native libraries.
+        val ok = Bridge.start(File(app.filesDir, "data").absolutePath, privateDir(app).absolutePath, app.applicationInfo.nativeLibraryDir ?: "")
         if (ok && !attached) {
             attached = true
+            // The proxy password goes from the Keystore into the core's memory for this session.
+            ProxyStore.restore(app)
             Tracker.attach(app)
             NetworkGuard.init(app)
             Scheduler.apply(app)

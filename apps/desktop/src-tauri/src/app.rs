@@ -39,6 +39,8 @@ pub(crate) struct AppState {
     pub(crate) grabs: nova_app_core::grabs::Grabs,
     pub(crate) hotkey_status: Mutex<Vec<nova_app_core::hotkeys::HotkeyStatus>>,
     pub(crate) ai: crate::ai::AiState,
+    /// The proxy password: Windows Credential Manager, never the settings file.
+    pub(crate) proxy: Arc<nova_app_core::proxy_secret::ProxyCredentials>,
 }
 
 pub(crate) type CmdResult<T> = Result<T, AppError>;
@@ -61,6 +63,21 @@ fn cancel_analyze(state: State<'_, AppState>) {
     {
         t.cancel();
     }
+}
+
+/// What the person already has of a download they are about to add; the page asks before adding it again.
+#[tauri::command]
+fn find_duplicates(
+    state: State<'_, AppState>,
+    url: String,
+    name: Option<String>,
+    size: Option<u64>,
+    dir: Option<String>,
+) -> Vec<nova_app_core::manager::Duplicate> {
+    let mut found =
+        state.manager.find_duplicates(&url, name.as_deref(), size, dir.as_deref().map(std::path::Path::new));
+    found.retain(|d| !d.file_is_gone());
+    found
 }
 
 #[tauri::command]
@@ -180,12 +197,15 @@ struct SettingsView {
     #[serde(flatten)]
     settings: Settings,
     effective_download_dir: PathBuf,
+    /// `saved`, `none`, `needs_reentry` or `unavailable`. The password itself never leaves the credential store.
+    proxy_credentials: &'static str,
 }
 
 fn view(state: &AppState) -> SettingsView {
     let settings = state.env.settings.read().map(|s| s.clone()).unwrap_or_default();
     let effective = settings.download_dir.clone().unwrap_or_else(|| default_dir(state));
-    SettingsView { settings, effective_download_dir: effective }
+    let proxy_credentials = state.proxy.status(&settings);
+    SettingsView { settings, effective_download_dir: effective, proxy_credentials }
 }
 
 fn default_dir(state: &AppState) -> PathBuf {
@@ -199,19 +219,10 @@ fn get_settings(state: State<'_, AppState>) -> SettingsView {
 
 #[tauri::command]
 fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> CmdResult<SettingsView> {
-    let clean = settings.sanitized();
-    // Proxy and User-Agent apply to the next requests, so a bad value is caught before saving.
-    state
-        .env
-        .downloader
-        .set_network(Some(&clean.proxy), Some(&clean.user_agent))
-        .map_err(|e| AppError::other("invalid_proxy", e.to_string()))?;
-    state
-        .env
-        .downloader
-        .set_timeouts(u64::from(clean.connect_timeout_secs), u64::from(clean.read_timeout_secs))
-        .map_err(|e| AppError::other("invalid_network", e.to_string()))?;
-    clean.save(&state.settings_path)?;
+    let old = state.env.settings.read().map(|s| s.clone()).unwrap_or_default();
+    // A password typed into the proxy address goes to the credential store, not the file. Proxy, timeouts, the
+    // credential and the file change together or not at all.
+    let clean = state.proxy.commit(&state.env.downloader, &old, settings, &state.settings_path)?;
     // The extension reads these rules through the native host.
     let _ = crate::handoff::publish_config(&state.data_dir, &clean.browser);
     state.manager.set_max_concurrent(clean.max_concurrent as usize);
@@ -222,6 +233,14 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings)
     }
     crate::extras::apply_hotkeys(&app, &hotkeys);
     let _ = app.emit("settings-changed", ());
+    Ok(view(&state))
+}
+
+/// Removes the stored proxy password and keeps the proxy address.
+#[tauri::command]
+fn clear_proxy_credentials(state: State<'_, AppState>) -> CmdResult<SettingsView> {
+    let settings = state.env.settings.read().map(|s| s.clone()).unwrap_or_default();
+    state.proxy.clear(&state.env.downloader, &settings)?;
     Ok(view(&state))
 }
 
@@ -433,6 +452,27 @@ fn build_tray(app: &tauri::App, fa: bool) -> tauri::Result<()> {
     Ok(())
 }
 
+/// What WebView2 is started with for `--no-gpu`: the windows are then drawn by the processor. For a computer whose
+/// display driver stalls, and to find out whether it does. The other switches are wry's own defaults, which giving any
+/// list replaces. `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` cannot be used instead: wry's explicit list overrides it.
+const NO_GPU_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+     --autoplay-policy=no-user-gesture-required --disable-gpu";
+
+/// Every window must be given the same list: they share one WebView2 data folder, which refuses a second one.
+pub(crate) fn browser_args(mut command_line: impl Iterator<Item = String>) -> Option<&'static str> {
+    command_line.any(|a| a == "--no-gpu").then_some(NO_GPU_ARGS)
+}
+
+fn context() -> tauri::Context<tauri::Wry> {
+    let mut context = tauri::generate_context!();
+    if let Some(list) = browser_args(std::env::args()) {
+        for window in &mut context.config_mut().app.windows {
+            window.additional_browser_args = Some(list.into());
+        }
+    }
+    context
+}
+
 pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
@@ -475,9 +515,23 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             let resource_dir = handle.path().resource_dir().ok();
             let settings_path = data_dir.join("settings.json");
+            // Windows Credential Manager holds the proxy password. Without it nothing can be saved (never to a file).
+            #[cfg(windows)]
+            let vault: Arc<dyn nova_app_core::proxy_secret::ProxyVault> =
+                match nova_app_core::proxy_secret::OsProxyVault::new() {
+                    Ok(v) => Arc::new(v),
+                    Err(_) => Arc::new(nova_app_core::proxy_secret::UnavailableVault),
+                };
+            #[cfg(not(windows))]
+            let vault: Arc<dyn nova_app_core::proxy_secret::ProxyVault> =
+                Arc::new(nova_app_core::proxy_secret::UnavailableVault);
+            let proxy = nova_app_core::proxy_secret::ProxyCredentials::new(vault);
+            // A password left in the file by an older version is moved to the store before the settings are read.
+            proxy.migrate_file(&settings_path);
             let settings = Settings::load(&settings_path);
 
             let downloader = Arc::new(Downloader::new(DownloaderConfig::default())?);
+            let _ = proxy.attach(&downloader);
             downloader.set_rate_limit(u64::from(settings.speed_limit_kbps) * 1024);
             // A proxy that no longer parses must not stop the app from starting.
             let _ = downloader.set_network(Some(&settings.proxy), Some(&settings.user_agent));
@@ -520,6 +574,7 @@ pub fn run() {
                 grabs,
                 hotkey_status: Mutex::new(Vec::new()),
                 ai,
+                proxy,
             });
             let hotkeys = app.state::<AppState>().env.settings().global_hotkeys;
             crate::extras::apply_hotkeys(app.handle(), &hotkeys);
@@ -538,9 +593,11 @@ pub fn run() {
             crate::ai::ai_key_save,
             crate::ai::ai_key_has,
             crate::ai::ai_key_delete,
+            clear_proxy_credentials,
             analyze_link,
             cancel_analyze,
             add_file,
+            find_duplicates,
             add_media,
             list_tasks,
             pause_task,
@@ -576,7 +633,7 @@ pub fn run() {
             crate::handoff::browser_register,
             crate::handoff::browser_export_extension,
         ])
-        .run(tauri::generate_context!())
+        .run(context())
         .expect("error while running Nova");
 }
 
@@ -607,5 +664,19 @@ mod tests {
         assert!(!ok("http://127.0.0.1:8080/"));
         assert!(!ok("file:///C:/Windows/win.ini"));
         assert!(!ok("javascript:alert(1)"));
+    }
+}
+
+#[cfg(test)]
+mod no_gpu_tests {
+    use super::browser_args;
+
+    #[test]
+    fn the_gpu_is_only_turned_off_when_asked() {
+        let line = |a: &[&str]| browser_args(a.iter().map(|s| (*s).to_owned()));
+        assert_eq!(line(&["nova-desktop.exe"]), None);
+        assert_eq!(line(&["nova-desktop.exe", "--minimized"]), None);
+        let list = line(&["nova-desktop.exe", "--no-gpu"]).unwrap();
+        assert!(list.ends_with(" --disable-gpu") && list.contains("msSmartScreenProtection"));
     }
 }

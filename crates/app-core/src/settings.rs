@@ -169,7 +169,8 @@ impl Settings {
         if self.user_agent.len() > 256 || self.user_agent.chars().any(|c| c.is_control()) {
             self.user_agent.clear();
         }
-        self.proxy = self.proxy.trim().to_string();
+        // The address only: a user name or password never goes into the settings (see `proxy_secret`).
+        self.proxy = crate::proxy_secret::without_userinfo(&self.proxy);
         let proxy_ok = url::Url::parse(&self.proxy)
             .map(|u| matches!(u.scheme(), "http" | "https" | "socks5" | "socks5h") && u.host_str().is_some())
             .unwrap_or(false);

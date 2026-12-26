@@ -3,11 +3,25 @@ name: Security audit
 on:
   schedule:
     - cron: "17 3 * * 1"
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.lock"
+      - "**/Cargo.toml"
+      - "**/Cargo.lock"
+      - ".cargo/audit.toml"
+      - "docs/DEPENDENCIES.md"
+      - ".github/workflows/audit.yml"
   pull_request:
     paths:
       - "Cargo.lock"
       - "**/Cargo.toml"
+      - "**/Cargo.lock"
+      - ".cargo/audit.toml"
+      - "docs/DEPENDENCIES.md"
+      - ".github/workflows/audit.yml"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -20,4 +34,10 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
-      - run: cargo audit
+      # An advisory may only be ignored if docs/DEPENDENCIES.md explains why.
+      - run: scripts/check_audit_exceptions.sh
+      # Policy and exceptions: .cargo/audit.toml (a vulnerability, or an unlisted warning, fails the job).
+      - name: Audit the workspace lockfile
+        run: cargo audit
+      - name: Audit the desktop app's lockfile
+        run: cargo audit --file apps/desktop/src-tauri/Cargo.lock

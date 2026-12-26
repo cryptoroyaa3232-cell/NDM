@@ -38,7 +38,10 @@ mod tests {
 
     #[test]
     fn urls_lose_credentials_query_and_fragment() {
-        assert_eq!(redact_url("https://user:pw@files.example.com/a/b.zip?token=SECRET&x=1#frag"), "https://files.example.com/a/b.zip");
+        assert_eq!(
+            redact_url("https://user:pw@files.example.com/a/b.zip?token=SECRET&x=1#frag"),
+            "https://files.example.com/a/b.zip"
+        );
         assert_eq!(redact_url("ftp://u:p@h/x?y"), "ftp://h/x");
     }
 

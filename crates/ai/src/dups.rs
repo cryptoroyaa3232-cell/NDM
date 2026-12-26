@@ -44,7 +44,10 @@ pub fn find(items: &[Item]) -> Vec<Group> {
     }
     let mut groups: Vec<Group> = Vec::new();
     let mut seen: Vec<Vec<String>> = Vec::new();
-    for (reason, lists) in [("same_link", by_url.into_values().collect::<Vec<_>>()), ("same_name_and_size", by_name.into_values().collect::<Vec<_>>())] {
+    for (reason, lists) in [
+        ("same_link", by_url.into_values().collect::<Vec<_>>()),
+        ("same_name_and_size", by_name.into_values().collect::<Vec<_>>()),
+    ] {
         for l in lists.into_iter().filter(|l| l.len() > 1) {
             let mut ids: Vec<String> = l.iter().map(|i| i.id.clone()).collect();
             ids.sort();

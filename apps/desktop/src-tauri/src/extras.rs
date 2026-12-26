@@ -99,7 +99,11 @@ pub(crate) fn open_progress_window(app: AppHandle, state: State<'_, AppState>, i
     // Several downloads started together fan out instead of stacking exactly on top of each other.
     let open = app.webview_windows().keys().filter(|l| l.starts_with("progress-")).count() as f64;
     let title = state.manager.list().into_iter().find(|t| t.id == id).map_or_else(|| "Nova".to_string(), |t| t.title);
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("progress.html".into()))
+    let mut window = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("progress.html".into()));
+    if let Some(list) = crate::app::browser_args(std::env::args()) {
+        window = window.additional_browser_args(list);
+    }
+    window
         .title(format!("Nova — {title}"))
         .inner_size(480.0, 330.0)
         .min_inner_size(380.0, 260.0)

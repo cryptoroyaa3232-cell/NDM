@@ -13,6 +13,7 @@ members = [
   "crates/android-jni",
   "crates/ai",
   "crates/app-core",
+  "crates/arman-adapter",
   "apps/cli",
 ]
 

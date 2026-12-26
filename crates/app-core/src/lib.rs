@@ -2,13 +2,14 @@
 //! tool discovery and the error type the UI sees. It has no GUI dependency, so both apps drive the same code.
 
 pub mod after_download;
-pub mod analyze;
 pub mod ai_bridge;
+pub mod analyze;
 pub mod api;
 pub mod error;
 pub mod grabs;
 pub mod hotkeys;
 pub mod manager;
+pub mod proxy_secret;
 pub mod settings;
 pub mod tools;
 pub mod torrent;

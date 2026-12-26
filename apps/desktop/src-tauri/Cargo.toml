@@ -42,12 +42,14 @@ tokio-util = "0.7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.7", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
 # The API key lives in Windows Credential Manager.
 nova-ai = { path = "../../../crates/ai", features = ["keyring-windows"] }
+# The proxy password lives in Windows Credential Manager too (a separate entry from the AI key).
+nova-app-core = { path = "../../../crates/app-core", features = ["torrent", "keyring-windows"] }
 
 [dev-dependencies]
 nova-testkit = { path = "../../../crates/testkit" }

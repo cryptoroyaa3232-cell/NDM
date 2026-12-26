@@ -187,7 +187,8 @@ pub fn extract_named(zip_path: &Path, dir: &Path, wanted: &[String], require_bin
         if !entry.is_file() {
             continue;
         }
-        let name = entry.name().replace('\\', "/");
+        // zip 9 can fail to read a name (not valid text): such an entry is not one of the wanted tools.
+        let Ok(name) = entry.name().map(|n| n.replace('\\', "/")) else { continue };
         let base = name.rsplit('/').next().unwrap_or("");
         // Only `bin/<tool>`; the archive also holds docs and samples.
         if !wanted.iter().any(|w| w == base) || (require_bin && !name.contains("/bin/")) {

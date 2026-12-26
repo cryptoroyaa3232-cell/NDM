@@ -15,7 +15,9 @@ pub struct OsVault {
 #[cfg(any(feature = "keyring-windows", feature = "keyring-linux"))]
 impl OsVault {
     pub fn new() -> Result<Self, String> {
-        keyring::Entry::new("Nova download manager", "gemini-api-key").map(|entry| Self { entry }).map_err(|e| e.to_string())
+        keyring::Entry::new("Nova download manager", "gemini-api-key")
+            .map(|entry| Self { entry })
+            .map_err(|e| e.to_string())
     }
 }
 

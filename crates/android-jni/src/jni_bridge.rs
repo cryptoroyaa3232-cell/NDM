@@ -82,6 +82,7 @@ pub extern "system" fn Java_app_nova_android_Bridge_start(
     class: JClass,
     data_dir: JString,
     downloads_dir: JString,
+    native_lib_dir: JString,
 ) -> jboolean {
     let started = catch_unwind(AssertUnwindSafe(|| {
         if BRIDGE.get().is_some() {
@@ -94,7 +95,8 @@ pub extern "system" fn Java_app_nova_android_Bridge_start(
             return false;
         };
         let notifier: Arc<dyn Notifier> = Arc::new(JavaNotifier { vm, class });
-        match Bridge::start(data.into(), dl.into(), notifier) {
+        let libs = text(&mut env, &native_lib_dir).filter(|d| !d.is_empty()).map(Into::into);
+        match Bridge::start_in(data.into(), dl.into(), notifier, libs) {
             Ok(b) => BRIDGE.set(b).is_ok(),
             Err(_) => false,
         }

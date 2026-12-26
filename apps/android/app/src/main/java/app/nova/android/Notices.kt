@@ -24,6 +24,7 @@ object Notices {
     const val ACTION_START_ALL = "app.nova.android.START_ALL"
     const val ACTION_STOP_ALL = "app.nova.android.STOP_ALL"
     const val ACTION_EXIT = "app.nova.android.EXIT"
+    const val ACTION_DISMISSED = "app.nova.android.PANEL_DISMISSED"
 
     fun ensureChannels(c: Context) {
         val m = nm(c)
@@ -46,7 +47,12 @@ object Notices {
 
     private fun n(v: Int) = String.format(Locale.getDefault(), "%d", v)
 
-    /** The panel. [ongoing] is true while something is downloading (then it is the foreground service's notification). */
+    /**
+     * The panel. It stays in the shade, downloading or not, until the user presses Exit: it is marked ongoing (which
+     * keeps it through "Clear all"), and since Android 14 lets the user swipe even an ongoing notification away, the
+     * delete intent puts it straight back (see [ControlReceiver]). While something is downloading it is also the
+     * foreground service's notification.
+     */
     fun panel(c: Context, s: Snapshot): Notification {
         val ongoing = s.active > 0
         val status = c.getString(if (ongoing) R.string.notif_service_on else R.string.notif_service_idle)
@@ -61,7 +67,10 @@ object Notices {
             .addAction(0, c.getString(R.string.notif_stop_all), control(c, ACTION_STOP_ALL, 2))
             .addAction(0, c.getString(R.string.notif_exit), control(c, ACTION_EXIT, 3))
             .setProgress(if (s.active > 0) 100 else 0, if (s.active > 0) s.percent else 0, s.active > 0 && s.indeterminate)
-            .setOngoing(ongoing)
+            // Always: the panel is a fixed part of the shade, not a message to be cleared.
+            .setOngoing(true)
+            // Fired only when the user removes it, never when the app cancels it (Exit).
+            .setDeleteIntent(control(c, ACTION_DISMISSED, 4))
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setShowWhen(false)

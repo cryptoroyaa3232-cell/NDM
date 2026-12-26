@@ -108,7 +108,11 @@ async fn process(app: &AppHandle, h: Handoff) {
     let size = h.size.filter(|s| *s > 0).or_else(|| probe.as_ref().and_then(|p| p.total));
     let resumable = probe.as_ref().map(|p| p.accepts_ranges);
 
-    if !state.env.settings().browser.ask_before_start {
+    // Something the person already has is always put to them, also when captures start by themselves.
+    let auto = !state.env.settings().browser.ask_before_start;
+    let mut duplicates = state.manager.find_duplicates(&h.url, Some(&name), size, None);
+    duplicates.retain(|d| !d.file_is_gone());
+    if auto && duplicates.is_empty() {
         match state.manager.add_file_with(h.url.clone(), name.clone(), extras_of(&h)) {
             Ok(id) => {
                 let _ = app.emit("handoff-added", json!({ "name": name, "id": id }));
@@ -131,6 +135,8 @@ async fn process(app: &AppHandle, h: Handoff) {
         "host": host,
         "resumable": resumable,
         "dir": state.manager.target_dir(&name),
+        "auto": auto,
+        "duplicates": duplicates,
     });
     {
         let Ok(mut pending) = state.handoffs.pending.lock() else { return };

@@ -403,6 +403,7 @@ dialog.closing { animation: dlgOut .2s ease forwards; }
 .dlg-title { margin: 0; font-size: 16px; font-weight: 800; display: flex; align-items: center; gap: 9px; overflow-wrap: anywhere; }
 .dlg-sub { margin: 0; color: var(--ink-2); font-size: 12.5px; overflow-wrap: anywhere; }
 .dlg-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-block-start: 6px; }
+.ask-text { margin: 0 0 8px; white-space: pre-line; overflow-wrap: anywhere; }
 .err-box { padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent); animation: shake .4s; }
 @keyframes shake { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
 .spinner { display: inline-block; inline-size: 16px; block-size: 16px; border-radius: 50%; border: 2.5px solid var(--surface-3); border-block-start-color: var(--accent); animation: spin .7s linear infinite; }

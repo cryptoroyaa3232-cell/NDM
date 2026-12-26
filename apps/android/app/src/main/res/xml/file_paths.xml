@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- Only the app's own download area is shared (to open a file that is not in Downloads yet). -->
-    <external-files-path name="app" path="." />
-    <files-path name="internal" path="." />
+    <!-- Only the folder where running downloads are written is shared (to open a file that is not in Downloads yet).
+         Not the whole app area: settings, the task list and everything else stay out of reach of other apps. -->
+    <external-files-path name="app" path="Download/" />
+    <files-path name="internal" path="downloads/" />
 </paths>

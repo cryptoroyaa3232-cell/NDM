@@ -22,19 +22,27 @@ object Bridge {
         System.loadLibrary("nova_android")
     }
 
-    @JvmStatic external fun start(dataDir: String, downloadsDir: String): Boolean
+    @JvmStatic external fun start(dataDir: String, downloadsDir: String, nativeLibDir: String): Boolean
 
-    @JvmStatic external fun invoke(callId: String, cmd: String, args: String)
+    /** The native entry. Private: the only way to it is [send], which takes nothing that did not pass the checks. */
+    @JvmStatic
+    private external fun invoke(callId: String, cmd: String, args: String)
+
+    /** Sends a call that [BridgeGuard.vet] accepted. */
+    fun send(call: BridgeGuard.Vetted) = invoke(call.callId, call.cmd, call.args)
 
     @JvmStatic external fun resumeInterrupted(): Int
 
     private var kSeq = 0L
 
-    /** A command sent by Kotlin itself. */
+    /** A command sent by Kotlin itself. It passes the same checks as the page's calls. */
     @Synchronized
     fun call(cmd: String, args: JSONObject? = null) {
         kSeq++
-        invoke("k:$cmd:$kSeq", cmd, args?.toString() ?: "null")
+        when (val v = BridgeGuard.vet("k:$cmd:$kSeq", cmd, args?.toString(), fromKotlin = true)) {
+            is BridgeGuard.Verdict.Pass -> send(v.call)
+            is BridgeGuard.Verdict.Refuse -> Tracker.onResult(cmd, false, v.why.json())
+        }
     }
 
     @JvmStatic

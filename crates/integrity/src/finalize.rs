@@ -56,7 +56,8 @@ pub fn finalize(temp: &Path, dest: &Path, opts: &FinalizeOptions) -> Result<(), 
     if dest.exists() && !opts.overwrite {
         return Err(FinalizeError::DestinationExists(dest.display().to_string()));
     }
-    File::open(temp)?.sync_all()?;
+    // Opened for writing although nothing is written: Windows refuses to flush a read-only handle.
+    fs::OpenOptions::new().write(true).open(temp)?.sync_all()?;
     fs::rename(temp, dest)?;
     Ok(())
 }

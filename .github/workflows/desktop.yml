@@ -14,6 +14,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # A missing FFmpeg/FFprobe fails the media tests; it never skips them (see nova-testkit).
+  NDM_REQUIRE_FFMPEG: "1"
 
 jobs:
   backend:

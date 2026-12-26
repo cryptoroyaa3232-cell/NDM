@@ -156,12 +156,55 @@ fn serve(mut s: TcpStream, root: &Path, chunk_delay_ms: u64, auth: Option<&str>)
     }
 }
 
+/// What running `<tool> -version` said, or why it could not run.
+fn tool_version(tool: &str) -> Result<String, String> {
+    let out = Command::new(tool).arg("-version").output().map_err(|e| format!("{tool}: cannot be started ({e})"))?;
+    if !out.status.success() {
+        return Err(format!("{tool}: exited with {}", out.status));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("").to_string())
+}
+
+/// `Ok(true)` when both tools run; `Ok(false)` when they do not and skipping is allowed; `Err` (with the reason for
+/// each tool) when they do not and `require` is set, so that a missing tool in CI is a failure and never a silent skip.
+fn check_tools(require: bool, probe: impl Fn(&str) -> Result<String, String>) -> Result<bool, String> {
+    let problems: Vec<String> = ["ffmpeg", "ffprobe"].iter().filter_map(|t| probe(t).err()).collect();
+    match (problems.is_empty(), require) {
+        (true, _) => Ok(true),
+        (false, false) => Ok(false),
+        (false, true) => Err(format!(
+            "FFmpeg is required here (NDM_REQUIRE_FFMPEG is set) but is not usable: {}. PATH = {}",
+            problems.join("; "),
+            std::env::var("PATH").unwrap_or_default()
+        )),
+    }
+}
+
+/// True when FFmpeg and FFprobe run. If `NDM_REQUIRE_FFMPEG` is set (CI sets it) a missing or broken tool panics with
+/// the reason instead of returning false, so the media tests cannot be skipped by accident.
 pub fn have_ffmpeg() -> bool {
-    ["ffmpeg", "ffprobe"].iter().all(|t| Command::new(t).arg("-version").output().is_ok_and(|o| o.status.success()))
+    let require = std::env::var("NDM_REQUIRE_FFMPEG").is_ok_and(|v| !v.is_empty() && v != "0");
+    check_tools(require, tool_version).unwrap_or_else(|why| panic!("{why}"))
 }
 
 pub fn ffmpeg(args: &[&str]) {
-    let out = Command::new("ffmpeg").args(["-hide_banner", "-v", "error", "-y"]).args(args).output().unwrap();
+    ffmpeg_run(None, args);
+}
+
+/// Like [`ffmpeg`], but runs inside `dir`, so relative output names land there. Use it for muxers that write several
+/// files next to the output (DASH, HLS): ffmpeg's DASH muxer finds "next to the output" by looking for `/` in the
+/// path, so on Windows an absolute `C:\dir\manifest.mpd` makes it write the segments into the working directory.
+pub fn ffmpeg_in(dir: &Path, args: &[&str]) {
+    ffmpeg_run(Some(dir), args);
+}
+
+fn ffmpeg_run(dir: Option<&Path>, args: &[&str]) {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-hide_banner", "-v", "error", "-y"]).args(args);
+    if let Some(d) = dir {
+        cmd.current_dir(d);
+    }
+    let out = cmd.output().unwrap();
     assert!(out.status.success(), "ffmpeg failed: {}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -183,4 +226,42 @@ pub fn make_fixtures(dir: &Path) {
     ]);
     ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-c:a", "aac", &p("audio.m4a")]);
     ffmpeg(&["-i", &p("video.mp4"), "-i", &p("audio.m4a"), "-c", "copy", "-movflags", "+faststart", &p("muxed.mp4")]);
+}
+
+#[cfg(test)]
+mod tool_tests {
+    use super::check_tools;
+
+    fn found(_: &str) -> Result<String, String> {
+        Ok("ffmpeg version x".into())
+    }
+    fn only_ffmpeg(t: &str) -> Result<String, String> {
+        if t == "ffmpeg" { Ok("v".into()) } else { Err(format!("{t}: cannot be started (not found)")) }
+    }
+    fn none(t: &str) -> Result<String, String> {
+        Err(format!("{t}: cannot be started (not found)"))
+    }
+
+    #[test]
+    fn both_tools_present_is_true_either_way() {
+        assert_eq!(check_tools(false, found), Ok(true));
+        assert_eq!(check_tools(true, found), Ok(true));
+    }
+
+    #[test]
+    fn a_missing_tool_may_skip_locally() {
+        assert_eq!(check_tools(false, none), Ok(false));
+        assert_eq!(check_tools(false, only_ffmpeg), Ok(false));
+    }
+
+    #[test]
+    fn a_missing_tool_is_a_failure_when_required_and_says_which() {
+        let e = check_tools(true, only_ffmpeg).unwrap_err();
+        assert!(e.contains("ffprobe") && !e.contains("ffmpeg: cannot"), "{e}");
+        let e = check_tools(true, none).unwrap_err();
+        assert!(
+            e.contains("NDM_REQUIRE_FFMPEG") && e.contains("ffmpeg") && e.contains("ffprobe") && e.contains("PATH"),
+            "{e}"
+        );
+    }
 }

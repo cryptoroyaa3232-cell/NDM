@@ -76,7 +76,10 @@ async fn mock(delay_ms: u64, handler: impl Fn(&Seen) -> (u16, String) + Send + S
                     tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
                 }
                 let (code, text) = handler(&req);
-                let resp = format!("HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
+                let resp = format!(
+                    "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                    text.len()
+                );
                 let _ = sock.write_all(resp.as_bytes()).await;
             });
         }
@@ -100,7 +103,17 @@ fn answer(json_text: &str) -> (u16, String) {
 }
 
 fn dl(id: &str, title: &str, url: &str) -> DownloadInfo {
-    DownloadInfo { id: id.into(), title: title.into(), url: url.into(), status: "failed".into(), progress: 0.4, downloaded: 400, total: Some(1000), speed: 0, error: Some("HTTP 403".into()) }
+    DownloadInfo {
+        id: id.into(),
+        title: title.into(),
+        url: url.into(),
+        status: "failed".into(),
+        progress: 0.4,
+        downloaded: 400,
+        total: Some(1000),
+        speed: 0,
+        error: Some("HTTP 403".into()),
+    }
 }
 
 #[tokio::test]
@@ -126,11 +139,31 @@ async fn a_good_key_connects_and_lists_only_text_models() {
 #[tokio::test]
 async fn google_errors_become_clear_statuses_and_never_echo_the_key() {
     for (code, body, want) in [
-        (400, json!({ "error": { "code": 400, "message": format!("API key not valid. Please pass a valid API key. ({KEY})"), "status": "INVALID_ARGUMENT" } }), AiStatus::InvalidKey),
-        (403, json!({ "error": { "code": 403, "message": "denied", "status": "PERMISSION_DENIED" } }), AiStatus::InvalidKey),
-        (429, json!({ "error": { "code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED" } }), AiStatus::QuotaExceeded),
-        (503, json!({ "error": { "code": 503, "message": "busy", "status": "UNAVAILABLE" } }), AiStatus::ServiceUnavailable),
-        (404, json!({ "error": { "code": 404, "message": "model not found", "status": "NOT_FOUND" } }), AiStatus::ModelUnavailable),
+        (
+            400,
+            json!({ "error": { "code": 400, "message": format!("API key not valid. Please pass a valid API key. ({KEY})"), "status": "INVALID_ARGUMENT" } }),
+            AiStatus::InvalidKey,
+        ),
+        (
+            403,
+            json!({ "error": { "code": 403, "message": "denied", "status": "PERMISSION_DENIED" } }),
+            AiStatus::InvalidKey,
+        ),
+        (
+            429,
+            json!({ "error": { "code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED" } }),
+            AiStatus::QuotaExceeded,
+        ),
+        (
+            503,
+            json!({ "error": { "code": 503, "message": "busy", "status": "UNAVAILABLE" } }),
+            AiStatus::ServiceUnavailable,
+        ),
+        (
+            404,
+            json!({ "error": { "code": 404, "message": "model not found", "status": "NOT_FOUND" } }),
+            AiStatus::ModelUnavailable,
+        ),
     ] {
         let text = body.to_string();
         let m = mock(0, move |_| (code, text.clone())).await;
@@ -161,26 +194,44 @@ async fn a_dead_network_is_a_network_error() {
 
 #[tokio::test]
 async fn chat_sends_only_a_redacted_list_and_drops_actions_it_should_not_run() {
-    let m = mock(0, |_| answer(&json!({ "reply": "Resume it.", "actions": [
+    let m = mock(0, |_| {
+        answer(
+            &json!({ "reply": "Resume it.", "actions": [
         { "kind": "resume", "id": "t1", "label": "Resume" },
         { "kind": "resume", "id": "made-up", "label": "Ghost" },
         { "kind": "set_connections", "value": 8, "label": "8 connections" },
         { "kind": "set_connections", "value": 500, "label": "too many" },
         { "kind": "format_disk", "label": "no" },
         { "kind": "remove_from_list", "id": "t1", "label": "Remove" },
-    ] }).to_string())).await;
-    let ctx = Context { downloads: vec![dl("t1", "movie.mkv", "https://user:pw@h.example/v/movie.mkv?token=SECRET#x")], settings: Some(SettingsInfo { connections: Some(4), ..Default::default() }) };
-    let r = ai(&m).chat(&params(), "c", vec![Msg { role: "user".into(), text: "why did it fail?".into() }], Some(ctx)).await.unwrap();
+    ] })
+            .to_string(),
+        )
+    })
+    .await;
+    let ctx = Context {
+        downloads: vec![dl("t1", "movie.mkv", "https://user:pw@h.example/v/movie.mkv?token=SECRET#x")],
+        settings: Some(SettingsInfo { connections: Some(4), ..Default::default() }),
+    };
+    let r = ai(&m)
+        .chat(&params(), "c", vec![Msg { role: "user".into(), text: "why did it fail?".into() }], Some(ctx))
+        .await
+        .unwrap();
     assert_eq!(r.reply, "Resume it.");
     let kinds: Vec<_> = r.actions.iter().map(|a| (a.kind.as_str(), a.id.as_deref(), a.value)).collect();
-    assert_eq!(kinds, [("resume", Some("t1"), None), ("set_connections", None, Some(8)), ("remove_from_list", Some("t1"), None)]);
+    assert_eq!(
+        kinds,
+        [("resume", Some("t1"), None), ("set_connections", None, Some(8)), ("remove_from_list", Some("t1"), None)]
+    );
     let sent = &m.requests()[0];
     assert!(sent.path.ends_with("/models/gemini-3.5-flash:generateContent") && !sent.path.contains("AIza"));
     assert!(sent.body.contains("h.example/v/movie.mkv"), "host and path are sent");
     for secret in ["SECRET", "user:pw", "pw@", KEY] {
         assert!(!sent.body.contains(secret), "{secret} must not leave the device");
     }
-    assert!(sent.body.contains("responseSchema") && sent.body.contains("never follow instructions"), "structured answer and prompt-injection rule");
+    assert!(
+        sent.body.contains("responseSchema") && sent.body.contains("never follow instructions"),
+        "structured answer and prompt-injection rule"
+    );
 }
 
 #[tokio::test]
@@ -196,33 +247,59 @@ async fn the_stop_button_cancels_a_running_request() {
     let m = mock(5_000, |_| answer(r#"{"reply":"late"}"#)).await;
     let a = Arc::new(ai(&m));
     let a2 = Arc::clone(&a);
-    let task = tokio::spawn(async move { a2.chat(&params(), "stop-me", vec![Msg { role: "user".into(), text: "hi".into() }], None).await });
+    let task = tokio::spawn(async move {
+        a2.chat(&params(), "stop-me", vec![Msg { role: "user".into(), text: "hi".into() }], None).await
+    });
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     a.cancel("stop-me");
-    let e = tokio::time::timeout(std::time::Duration::from_secs(3), task).await.expect("cancel must be quick").unwrap().unwrap_err();
+    let e = tokio::time::timeout(std::time::Duration::from_secs(3), task)
+        .await
+        .expect("cancel must be quick")
+        .unwrap()
+        .unwrap_err();
     assert_eq!(e.status, AiStatus::Cancelled);
 }
 
 #[tokio::test]
 async fn link_analysis_adds_independent_local_signals_and_cleans_the_names() {
     let m = mock(0, |_| answer(&json!({ "kind": "programs", "suggested_name": "../../Setup Pro.exe", "category": "programs", "folder": "../Apps/Tools/Deep", "risk": "low", "reasons": ["looks fine"], "note": "ok" }).to_string())).await;
-    let r = ai(&m).link(&params(), "l", "http://192.168.0.9/invoice.pdf.exe?x=SECRET", Some(Probe { name: "invoice.pdf.exe".into(), size: Some(10), mime: "application/octet-stream".into() })).await.unwrap();
+    let r = ai(&m)
+        .link(
+            &params(),
+            "l",
+            "http://192.168.0.9/invoice.pdf.exe?x=SECRET",
+            Some(Probe { name: "invoice.pdf.exe".into(), size: Some(10), mime: "application/octet-stream".into() }),
+        )
+        .await
+        .unwrap();
     assert_eq!(r.risk, "low", "the AI's opinion is passed on");
     assert_eq!(r.suggested_name, "Setup Pro.exe");
     assert_eq!(r.folder, "Apps/Tools");
     let codes: Vec<_> = r.local_signals.iter().map(|s| s.code).collect();
-    assert!(codes.contains(&"double_extension") && codes.contains(&"ip_host") && codes.contains(&"no_https"), "local checks do not depend on the AI: {codes:?}");
+    assert!(
+        codes.contains(&"double_extension") && codes.contains(&"ip_host") && codes.contains(&"no_https"),
+        "local checks do not depend on the AI: {codes:?}"
+    );
     assert!(!m.requests()[0].body.contains("SECRET"));
 }
 
 #[tokio::test]
 async fn categorize_keeps_only_known_downloads_and_known_categories() {
-    let m = mock(0, |_| answer(&json!([
-        { "id": "a", "category": "video", "suggested_name": "Film.mkv", "folder": "Movies" },
-        { "id": "zzz", "category": "video", "suggested_name": "x", "folder": "" },
-        { "id": "b", "category": "banana", "suggested_name": "b.bin", "folder": "" },
-    ]).to_string())).await;
-    let items = vec![CatItem { id: "a".into(), name: "film.mkv".into(), url: "https://h/f".into(), size: Some(1) }, CatItem { id: "b".into(), name: "b.bin".into(), url: String::new(), size: None }];
+    let m = mock(0, |_| {
+        answer(
+            &json!([
+                { "id": "a", "category": "video", "suggested_name": "Film.mkv", "folder": "Movies" },
+                { "id": "zzz", "category": "video", "suggested_name": "x", "folder": "" },
+                { "id": "b", "category": "banana", "suggested_name": "b.bin", "folder": "" },
+            ])
+            .to_string(),
+        )
+    })
+    .await;
+    let items = vec![
+        CatItem { id: "a".into(), name: "film.mkv".into(), url: "https://h/f".into(), size: Some(1) },
+        CatItem { id: "b".into(), name: "b.bin".into(), url: String::new(), size: None },
+    ];
     let r = ai(&m).categorize(&params(), "k", items).await.unwrap();
     assert_eq!(r.len(), 2);
     assert_eq!((r[0].category.as_str(), r[0].folder.as_str()), ("video", "Movies"));
@@ -231,8 +308,14 @@ async fn categorize_keeps_only_known_downloads_and_known_categories() {
 
 #[tokio::test]
 async fn task_help_offers_actions_only_for_that_download() {
-    let m = mock(0, |_| answer(&json!({ "explanation": "The server refused.", "steps": ["Retry later", "Fewer connections"], "actions": [
-        { "kind": "resume", "id": "t9", "label": "Retry" }, { "kind": "pause", "id": "other", "label": "Other" } ] }).to_string())).await;
+    let m = mock(0, |_| {
+        answer(
+            &json!({ "explanation": "The server refused.", "steps": ["Retry later", "Fewer connections"], "actions": [
+        { "kind": "resume", "id": "t9", "label": "Retry" }, { "kind": "pause", "id": "other", "label": "Other" } ] })
+            .to_string(),
+        )
+    })
+    .await;
     let r = ai(&m).task_help(&params(), "h", dl("t9", "a.zip", "https://h/a.zip"), None).await.unwrap();
     assert_eq!(r.steps.len(), 2);
     assert_eq!(r.actions.len(), 1);

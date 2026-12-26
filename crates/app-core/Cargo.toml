@@ -21,14 +21,21 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 tokio-util = "0.7"
 tracing = "0.1"
 url = "2"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+percent-encoding = "2"
+zip = { version = "9.7", default-features = false, features = ["deflate"] }
 # BitTorrent (desktop). No TLS backend of its own: .torrent files are fetched by Nova's downloader, and the
 # SHA-1 backend is `ring`, which the rest of the app already builds on every platform.
 librqbit = { version = "9.1", default-features = false, optional = true }
 librqbit-core = { version = "9.1", default-features = false, features = ["sha1-ring"], optional = true }
 
+keyring = { version = "3", optional = true, default-features = false }
+
 [features]
 torrent = ["dep:librqbit", "dep:librqbit-core"]
+# The operating system's credential store for the proxy password. `keyring-windows` is what the Windows app turns on;
+# `keyring-linux` exists so the code can be compile-checked on CI.
+keyring-windows = ["dep:keyring", "keyring/windows-native"]
+keyring-linux = ["dep:keyring", "keyring/linux-native"]
 
 [dev-dependencies]
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }

@@ -1,5 +1,5 @@
 use nova_app_core::analyze::{Analysis, analyze};
-use nova_app_core::manager::{Env, EventSink, Job, Manager, Status, Task};
+use nova_app_core::manager::{DuplicateReason, Env, EventSink, Job, Manager, Status, Task};
 use nova_app_core::settings::Settings;
 use nova_app_core::tools::{ToolPaths, build_engine};
 use nova_download_core::{CancellationToken, Downloader, DownloaderConfig};
@@ -332,7 +332,8 @@ async fn direct_video_downloads_even_when_no_tools_are_installed() {
     nova_download_core::init_tls();
     let downloader =
         Arc::new(Downloader::new(DownloaderConfig { allow_private_hosts: true, ..Default::default() }).unwrap());
-    let paths = ToolPaths { ffmpeg: "no-such-ffmpeg".into(), ffprobe: "no-such-ffprobe".into(), ytdlp: None, deno: None };
+    let paths =
+        ToolPaths { ffmpeg: "no-such-ffmpeg".into(), ffprobe: "no-such-ffprobe".into(), ytdlp: None, deno: None };
     let engine = Arc::new(build_engine(Arc::clone(&downloader), &paths));
     let dir = tempfile::tempdir().unwrap();
     let downloads = dir.path().join("dl");
@@ -372,5 +373,100 @@ async fn a_download_can_be_saved_to_its_own_folder() {
     let t = wait_for(&f, &id, |t| t.status == Status::Done).await;
     assert_eq!(t.dest.parent().unwrap(), own.as_path());
     assert_eq!(std::fs::read(&t.dest).unwrap(), data);
-    assert!(f.manager.add_file_to(srv.url("a.bin"), "a.bin".into(), "relative/dir".into()).is_err(), "a relative folder is refused");
+    assert!(
+        f.manager.add_file_to(srv.url("a.bin"), "a.bin".into(), "relative/dir".into()).is_err(),
+        "a relative folder is refused"
+    );
+}
+
+/// Resumes a task the moment it is announced as paused: the narrowest "stop, continue" a user, the notification
+/// panel or the network guard can produce.
+#[derive(Default)]
+struct ResumeAtOnce {
+    manager: Mutex<Option<Manager>>,
+}
+
+impl EventSink for ResumeAtOnce {
+    fn updated(&self, t: &Task) {
+        if t.status == Status::Paused
+            // Once only.
+            && let Some(manager) = self.manager.lock().unwrap().take()
+        {
+            manager.resume(&t.id);
+        }
+    }
+    fn removed(&self, _: &str) {}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resume_right_after_pause_is_not_lost() {
+    let data = big(3_000_000);
+    let (_d, srv) = serve(&[("big.bin", data.clone())], 3);
+    let mut f = fixture(3);
+    let sink = Arc::new(ResumeAtOnce::default());
+    f.manager = Manager::new(f.env.clone(), sink.clone(), f.store.clone(), f.downloads.clone());
+    *sink.manager.lock().unwrap() = Some(f.manager.clone());
+
+    let id = f.manager.add_file(srv.url("big.bin"), "big.bin".into()).unwrap();
+    wait_for(&f, &id, |t| t.status == Status::Downloading && t.progress > 0.05).await;
+    f.manager.pause(&id);
+    let done = wait_for(&f, &id, |t| t.status == Status::Done).await;
+    assert_eq!(std::fs::read(&done.dest).unwrap(), data);
+    assert!(sink.manager.lock().unwrap().is_none(), "the pause was never announced");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_already_there_is_recognised() {
+    let data = big(40_000);
+    let (_d, srv) = serve(&[("a.bin", data.clone())], 0);
+    let f = fixture(3);
+    let url = srv.url("a.bin");
+    let size = Some(data.len() as u64);
+    let found = |url: &str, name: Option<&str>, size: Option<u64>| -> Vec<(DuplicateReason, Option<String>)> {
+        f.manager.find_duplicates(url, name, size, None).into_iter().map(|d| (d.reason, d.task_id)).collect()
+    };
+    assert!(found(&url, Some("a.bin"), size).is_empty(), "nothing is there yet");
+
+    let id = f.manager.add_file(url.clone(), "a.bin".into()).unwrap();
+    let done = wait_for(&f, &id, |t| t.status == Status::Done).await;
+
+    let same = vec![(DuplicateReason::SameLink, Some(id.clone()))];
+    assert_eq!(found(&url, None, None), same);
+    assert_eq!(found(&format!("{url}#part"), None, None), same, "a fragment is not another file");
+    // A link that changes every time (a signed URL): the name and size still tell.
+    let other = "https://cdn.example.com/get?token=2";
+    assert_eq!(found(other, Some("A.BIN"), size), vec![(DuplicateReason::SameFile, Some(id.clone()))]);
+    assert!(found(other, Some("a.bin"), Some(1)).is_empty(), "same name, other size: another file");
+    assert!(found(other, Some("b.bin"), size).is_empty());
+
+    // The file without its task, as after "remove from list".
+    f.manager.remove(&id, false);
+    let on_disk = f.manager.find_duplicates(other, Some("a.bin"), size, None);
+    assert_eq!((on_disk[0].reason, &on_disk[0].path, on_disk[0].status), (DuplicateReason::OnDisk, &done.dest, None));
+    assert_eq!(found(other, Some("a.bin"), None).len(), 1, "size unknown: the name is enough to ask");
+    // In a folder chosen for this download only, only that folder counts.
+    let elsewhere = tempfile::tempdir().unwrap();
+    assert!(f.manager.find_duplicates(other, Some("a.bin"), size, Some(elsewhere.path())).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_gone_or_given_up_is_not_a_duplicate() {
+    let data = big(40_000);
+    let (_d, srv) = serve(&[("a.bin", data.clone()), ("slow.bin", big(3_000_000))], 3);
+    let f = fixture(3);
+    let done = f.manager.add_file(srv.url("a.bin"), "a.bin".into()).unwrap();
+    let task = wait_for(&f, &done, |t| t.status == Status::Done).await;
+    std::fs::remove_file(&task.dest).unwrap();
+    let gone = f.manager.find_duplicates(&srv.url("a.bin"), Some("a.bin"), None, None);
+    assert!(!gone[0].file_exists && gone[0].file_is_gone(), "the task is reported, the file is said to be missing");
+
+    let stopped = f.manager.add_file(srv.url("slow.bin"), "slow.bin".into()).unwrap();
+    wait_for(&f, &stopped, |t| t.status == Status::Downloading).await;
+    f.manager.pause(&stopped);
+    wait_for(&f, &stopped, |t| t.status == Status::Paused).await;
+    let paused = f.manager.find_duplicates(&srv.url("slow.bin"), None, None, None);
+    assert_eq!(paused[0].status, Some(Status::Paused), "so the app can offer to continue it instead");
+    f.manager.cancel(&stopped);
+    wait_for(&f, &stopped, |t| t.status == Status::Cancelled).await;
+    assert!(f.manager.find_duplicates(&srv.url("slow.bin"), None, None, None).is_empty());
 }

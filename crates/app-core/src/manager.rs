@@ -179,6 +179,47 @@ fn mark_of_the_web(path: &Path, source_url: &str) {
 #[cfg(not(windows))]
 fn mark_of_the_web(_path: &Path, _source_url: &str) {}
 
+/// Why a download that is about to be added looks like one the person already has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DuplicateReason {
+    /// A task with this address.
+    SameLink,
+    /// A task for a file of this name and size from another address.
+    SameFile,
+    /// The file is in the destination folder, without a task.
+    OnDisk,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Duplicate {
+    pub reason: DuplicateReason,
+    pub task_id: Option<String>,
+    pub name: String,
+    pub path: PathBuf,
+    pub status: Option<Status>,
+    /// Whether the file is at `path`. A finished download can be elsewhere: Android moves it to Downloads.
+    pub file_exists: bool,
+}
+
+impl Duplicate {
+    /// A finished download whose file is no longer there. Apps that do not move finished files leave these out.
+    pub fn file_is_gone(&self) -> bool {
+        self.status == Some(Status::Done) && !self.file_exists
+    }
+}
+
+/// An address as compared for duplicates: the fragment never reaches a server.
+fn link_key(url: &str) -> String {
+    match url::Url::parse(url.trim()) {
+        Ok(mut u) => {
+            u.set_fragment(None);
+            u.to_string()
+        }
+        Err(_) => url.trim().to_string(),
+    }
+}
+
 pub fn unique_path(dir: &Path, name: &str, taken: &[PathBuf]) -> PathBuf {
     let (stem, ext) = match name.rsplit_once('.') {
         Some((s, e)) if !s.is_empty() && e.len() <= 8 => (s.to_string(), format!(".{e}")),
@@ -289,6 +330,63 @@ impl Manager {
         self.download_dir_for(file_name)
     }
 
+    /// What the person already has of a download they are about to add, so that the app can ask first. Nothing is
+    /// changed, and adding stays allowed: a new copy gets a numbered name and overwrites nothing.
+    ///
+    /// `dir` is the folder chosen for this download, `None` for the usual one. Cancelled downloads do not count;
+    /// see [`Duplicate::file_is_gone`] for finished ones whose file was deleted.
+    pub fn find_duplicates(
+        &self,
+        url: &str,
+        file_name: Option<&str>,
+        size: Option<u64>,
+        dir: Option<&Path>,
+    ) -> Vec<Duplicate> {
+        let key = link_key(url);
+        let name = file_name.map(str::trim).filter(|n| !n.is_empty()).map(nova_download_core::sanitize_filename);
+        let same_name = |other: &str| name.as_deref().is_some_and(|n| n.to_lowercase() == other.to_lowercase());
+        let mut found: Vec<Duplicate> = self
+            .list()
+            .into_iter()
+            .filter(|t| t.status != Status::Cancelled)
+            .filter_map(|t| {
+                let linked =
+                    link_key(&t.source_url) == key || matches!(&t.job, Job::File { url, .. } if link_key(url) == key);
+                let dest_name = t.dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let reason = if linked {
+                    DuplicateReason::SameLink
+                } else if size.is_some() && t.total == size && same_name(&dest_name) {
+                    DuplicateReason::SameFile
+                } else {
+                    return None;
+                };
+                Some(Duplicate {
+                    reason,
+                    task_id: Some(t.id),
+                    name: dest_name,
+                    file_exists: t.dest.is_file(),
+                    path: t.dest,
+                    status: Some(t.status),
+                })
+            })
+            .collect();
+        if let Some(name) = name {
+            let path = dir.map_or_else(|| self.download_dir_for(&name), Path::to_path_buf).join(&name);
+            let there = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && size.is_none_or(|s| s == m.len()));
+            if there && !found.iter().any(|d| d.path == path) {
+                found.push(Duplicate {
+                    reason: DuplicateReason::OnDisk,
+                    task_id: None,
+                    name,
+                    path,
+                    status: None,
+                    file_exists: true,
+                });
+            }
+        }
+        found
+    }
+
     fn new_id(&self) -> String {
         format!("{:x}{:03x}", now_ms(), self.inner.counter.fetch_add(1, Ordering::Relaxed) % 4096)
     }
@@ -397,7 +495,15 @@ impl Manager {
         if !dir.is_absolute() {
             return Err(AppError::other("invalid_dir", "the save folder must be a full path"));
         }
-        self.insert_to(file_name.clone(), url.clone(), Job::File { url, referer: None, user_agent: None }, &file_name, None, None, Some(dir))
+        self.insert_to(
+            file_name.clone(),
+            url.clone(),
+            Job::File { url, referer: None, user_agent: None },
+            &file_name,
+            None,
+            None,
+            Some(dir),
+        )
     }
 
     /// Adds a torrent from a magnet link. The same torrent is never queued twice: the existing task's id is returned.
@@ -568,7 +674,7 @@ impl Manager {
                 if let Some(d) = &dest {
                     crate::after_download::run(&self.inner.env.settings().after_download_command, d);
                 }
-                self.update(&id, true, |t| {
+                self.finish(&id, |t| {
                     t.status = Status::Done;
                     t.progress = 1.0;
                     t.speed = 0;
@@ -584,24 +690,39 @@ impl Manager {
                         let _ = std::fs::remove_dir_all(d);
                     }
                 }
-                self.update(&id, true, |t| {
+                self.finish(&id, |t| {
                     t.status = if paused { Status::Paused } else { Status::Cancelled };
                     t.speed = 0;
                 });
             }
-            Err(e) => self.update(&id, true, |t| {
+            Err(e) => self.finish(&id, |t| {
                 t.status = Status::Failed;
                 t.speed = 0;
                 t.error = Some(e);
             }),
         }
-        self.finish_run(&id);
     }
 
     fn forget_cookie(&self, id: &str) {
         if let Ok(mut m) = self.inner.cookies.lock() {
             m.remove(id);
         }
+    }
+
+    /// Ends a run: the task leaves `running` and takes its final state in one step, before anyone is told. A resume
+    /// that follows the announcement, however quickly, then finds the task free; were it still listed as running,
+    /// `start` would ignore the resume and the task would wait in the queue for ever.
+    fn finish(&self, id: &str, f: impl FnOnce(&mut Task)) {
+        let snapshot = {
+            let Ok(mut st) = self.inner.state.lock() else { return };
+            st.running.remove(id);
+            let Some(pos) = st.tasks.iter().position(|t| t.id == id) else { return };
+            f(&mut st.tasks[pos]);
+            st.last_emit.insert(id.to_string(), Instant::now());
+            st.tasks[pos].clone()
+        };
+        self.persist();
+        self.inner.sink.updated(&snapshot);
     }
 
     fn finish_run(&self, id: &str) {
@@ -615,7 +736,7 @@ impl Manager {
         let id = task.id.clone();
         match &task.job {
             Job::File { url, referer, user_agent } => {
-                let meter = Mutex::new((Instant::now(), 0u64, 0u64));
+                let meter = Mutex::new(SpeedMeter::default());
                 let this = self.clone();
                 let mut headers: Vec<(String, String)> = Vec::new();
                 if let Some(r) = referer {
@@ -634,7 +755,7 @@ impl Manager {
                     headers,
                     max_retries: u32::from(settings.max_retries),
                     progress: Some(Arc::new(move |p| {
-                        let speed = sample_speed(&meter, p.downloaded);
+                        let speed = meter.lock().map_or(0, |mut m| m.sample(p.downloaded, Instant::now()));
                         this.update(&id, false, |t| {
                             t.downloaded = p.downloaded;
                             t.total = p.total;
@@ -678,8 +799,8 @@ impl Manager {
                 let mut plan = plan.clone();
                 plan.mux.allow_reencode = settings.allow_reencode;
                 let streams = plan.streams.len().max(1);
-                let state =
-                    Arc::new(Mutex::new((vec![0f32; streams], vec![0u64; streams], Instant::now(), 0u64, 0u64)));
+                let state: Arc<Mutex<MediaMeter>> =
+                    Arc::new(Mutex::new((vec![0f32; streams], vec![0u64; streams], SpeedMeter::default())));
                 let this = self.clone();
                 let cb: JobEventFn = Arc::new(move |ev| {
                     let Ok(mut s) = state.lock() else { return };
@@ -704,10 +825,15 @@ impl Manager {
                                 *slot = total.filter(|t| *t > 0).map_or(0.0, |t| (downloaded as f64 / t as f64) as f32);
                             }
                             if let Some(b) = s.1.get_mut(index) {
+                                // A stream's first report can carry what an earlier run left on disk.
+                                let first = *b == 0;
                                 *b = downloaded;
+                                if first {
+                                    s.2.skip(downloaded);
+                                }
                             }
                             let bytes: u64 = s.1.iter().sum();
-                            let (progress, speed) = (overall(&s.0), sample_speed_inner(&mut s, bytes));
+                            let (progress, speed) = (overall(&s.0), s.2.sample(bytes, Instant::now()));
                             drop(s);
                             this.update(&id, false, |t| {
                                 t.downloaded = bytes;
@@ -812,34 +938,56 @@ fn overall(fractions: &[f32]) -> f32 {
 }
 
 /// Smoothed bytes/second from cumulative byte counts.
-fn sample_speed(meter: &Mutex<(Instant, u64, u64)>, bytes: u64) -> u64 {
-    let Ok(mut m) = meter.lock() else { return 0 };
-    let dt = m.0.elapsed();
-    if dt >= Duration::from_millis(500) {
-        let inst = ((bytes.saturating_sub(m.1)) as f64 / dt.as_secs_f64()) as u64;
-        m.2 = if m.2 == 0 { inst } else { (m.2 * 6 + inst * 4) / 10 };
-        m.0 = Instant::now();
-        m.1 = bytes;
-    }
-    m.2
+#[derive(Default)]
+struct SpeedMeter {
+    /// When and at how many bytes the current measurement began. The first count only sets this: a continued
+    /// download starts with everything it already had, and none of that arrived just now.
+    from: Option<(Instant, u64)>,
+    speed: u64,
 }
 
-type MediaMeter = (Vec<f32>, Vec<u64>, Instant, u64, u64);
-
-fn sample_speed_inner(s: &mut MediaMeter, bytes: u64) -> u64 {
-    let dt = s.2.elapsed();
-    if dt >= Duration::from_millis(500) {
-        let inst = ((bytes.saturating_sub(s.3)) as f64 / dt.as_secs_f64()) as u64;
-        s.4 = if s.4 == 0 { inst } else { (s.4 * 6 + inst * 4) / 10 };
-        s.2 = Instant::now();
-        s.3 = bytes;
+impl SpeedMeter {
+    fn sample(&mut self, bytes: u64, now: Instant) -> u64 {
+        let Some((since, before)) = self.from else {
+            self.from = Some((now, bytes));
+            return self.speed;
+        };
+        let dt = now.saturating_duration_since(since);
+        if dt >= Duration::from_millis(500) {
+            let inst = (bytes.saturating_sub(before) as f64 / dt.as_secs_f64()) as u64;
+            self.speed = if self.speed == 0 { inst } else { (self.speed * 6 + inst * 4) / 10 };
+            self.from = Some((now, bytes));
+        }
+        self.speed
     }
-    s.4
+
+    /// Leaves out bytes that joined the count without being downloaded now.
+    fn skip(&mut self, bytes: u64) {
+        if let Some((_, before)) = &mut self.from {
+            *before += bytes;
+        }
+    }
 }
+
+/// Per-stream progress and byte counts of a media job, and its speed.
+type MediaMeter = (Vec<f32>, Vec<u64>, SpeedMeter);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bytes_from_an_earlier_run_are_not_speed() {
+        const MB: u64 = 1 << 20;
+        let t0 = Instant::now();
+        let after = |s| t0 + Duration::from_secs(s);
+        let mut meter = SpeedMeter::default();
+        assert_eq!(meter.sample(2000 * MB, t0), 0);
+        assert_eq!(meter.sample(2001 * MB, after(1)), MB);
+        // Another stream of the same job joins with 500 MB it already had.
+        meter.skip(500 * MB);
+        assert_eq!(meter.sample(2502 * MB, after(2)), MB);
+    }
 
     #[test]
     fn unique_names_never_collide() {

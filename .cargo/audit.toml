@@ -1,0 +1,42 @@
+# cargo-audit policy for NDM. Read docs/DEPENDENCIES.md before changing anything here.
+#
+# * A vulnerability fails the audit unless it is listed below with a written risk analysis in
+#   docs/DEPENDENCIES.md (scripts/check_audit_exceptions.sh makes CI check that every entry is documented).
+# * Warnings (unmaintained, unsound, yanked) also fail the audit unless listed here: a new one is a decision to make,
+#   not something to scroll past. A yanked crate is never listed.
+# * Nothing here is a way to make a test pass. Each entry names why it is safe for now and what will end it.
+#
+# Applies to both lockfiles: Cargo.lock and apps/desktop/src-tauri/Cargo.lock.
+
+[advisories]
+ignore = [
+    # VULNERABILITY, no patched release can be used yet. Reachable only through librqbit-utp 0.7.0 (BitTorrent),
+    # which stores `u8` in the buffer, so the condition (an element whose Drop panics) cannot occur.
+    # Ends when a librqbit-utp release uses ringbuf >= 0.5.2. Approved by the owner on 2026-12-21 (see the doc).
+    "RUSTSEC-2026-0293", # ringbuf 0.4.8: double free if an element's Drop panics in Consumer::skip/clear
+
+    # UNMAINTAINED, no security flaw reported. Reached through m3u8-rs and librqbit-dht (date parsing).
+    "RUSTSEC-2026-0543", # chrono 0.4.45 is unmaintained
+
+    # UNMAINTAINED, inside tauri's URL pattern matching (urlpattern); no flaw reported.
+    "RUSTSEC-2025-0075", # unic-char-range
+    "RUSTSEC-2025-0080", # unic-common
+    "RUSTSEC-2025-0081", # unic-char-property
+    "RUSTSEC-2025-0098", # unic-ucd-version
+    "RUSTSEC-2025-0100", # unic-ucd-ident
+
+    # Linux-only crates of the desktop lockfile (GTK/D-Bus through tauri). Not part of the Windows build, which is the
+    # shipped one: `cargo tree --target x86_64-pc-windows-msvc -i <crate>` finds none of them.
+    "RUSTSEC-2024-0370", # proc-macro-error 1.0.4 (unmaintained)
+    "RUSTSEC-2024-0429", # glib 0.18.5 (unsound iterator, gtk-rs 0.18 line)
+    "RUSTSEC-2026-0370", # zvariant (unmaintained)
+    "RUSTSEC-2026-0371", # zbus_names (unmaintained)
+    "RUSTSEC-2026-0372", # zvariant_derive (unmaintained)
+]
+
+[output]
+# Unmaintained, unsound and yanked packages that are not listed above fail the audit.
+deny = ["warnings"]
+format = "terminal"
+quiet = false
+show_tree = true

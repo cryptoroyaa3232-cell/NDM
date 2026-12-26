@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import kotlin.concurrent.thread
 
-/** Receives the panel's Start all / Stop all / Exit buttons. */
+/** Receives the panel's Start all / Stop all / Exit buttons, and puts the panel back if it is swiped away. */
 class ControlReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
@@ -36,6 +36,7 @@ class ControlReceiver : BroadcastReceiver() {
                     }
                     Notices.ACTION_STOP_ALL -> Control.stopAll()
                     Notices.ACTION_EXIT -> Control.exit(app)
+                    Notices.ACTION_DISMISSED -> if (Tracker.panelEnabled) Notices.postPanel(app, Tracker.snapshot())
                 }
             } finally {
                 pending.finish()

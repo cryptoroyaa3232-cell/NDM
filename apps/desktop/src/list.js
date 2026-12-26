@@ -57,7 +57,7 @@ async function assignQueue(tasks, qid) {
 
 async function deleteQueue(qid) {
   const q = userQueues().find((y) => y.id === qid);
-  if (!q || !confirm(t("q_delete_confirm", { q: q.name }))) return;
+  if (!q || !(await confirmUser(t("q_delete_confirm", { q: q.name })))) return;
   await setUiPref("queues", userQueues().filter((y) => y.id !== qid));
   const map = { ...(uiPref("taskQueue") || {}) };
   for (const id of Object.keys(map)) if (map[id] === qid) delete map[id];
@@ -367,7 +367,7 @@ async function taskAction(id, act) {
 async function openTaskSafely(id) {
   try { await invoke("open_task", { id }); }
   catch (e) {
-    if (e && e.code === "risky_file") { if (confirm(t("confirm_risky"))) await invoke("open_task", { id, allowRisky: true }); }
+    if (e && e.code === "risky_file") { if (await confirmUser(t("confirm_risky"))) await invoke("open_task", { id, allowRisky: true }); }
     else throw e;
   }
 }
@@ -390,7 +390,7 @@ const stopAll = () => bulk("pause", [...state.tasks.values()].filter(isActive));
 async function deleteSelected(withFile) {
   const list = selectedTasks();
   if (!list.length) return;
-  if (withFile && !confirm(t("confirm_remove_file"))) return;
+  if (withFile && !(await confirmUser(t("confirm_remove_file")))) return;
   for (const task of list) await taskAction(task.id, withFile ? "remove-file" : "remove");
 }
 async function deleteCompleted() {
@@ -445,7 +445,7 @@ function rowMenu(task) {
 /** Like IDM's File > Exit: running downloads are paused (progress kept) and Nova really quits, not just to the tray. */
 async function exitApp() {
   const running = [...state.tasks.values()].filter(isActive);
-  if (running.length && !confirm(t("exit_confirm"))) return;
+  if (running.length && !(await confirmUser(t("exit_confirm")))) return;
   for (const x of running) { try { await invoke("pause_task", { id: x.id }); } catch { /* already stopped */ } }
   try { await invoke("power_action", { action: "exit" }); } catch (e) { toast(errText(e), true); }
 }

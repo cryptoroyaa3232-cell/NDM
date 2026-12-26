@@ -174,6 +174,22 @@
   const publicPathOf = (task) => (state.published[task.id] && state.published[task.id].path) || "";
   const shownPathOf = (task) => publicPathOf(task) || task.dest;
 
+  const canRedownload = (x) => !isActive(x) && !!x.job && (x.job.type === "file" || x.job.type === "media");
+
+  async function redownload(task) {
+    let r;
+    if (task.job.type === "file") {
+      try { await addOne(task.job.url, task.title); r = { ok: true, name: task.title }; } catch (e) { r = { error: errText(e) }; }
+    } else {
+      // A stream's addresses expire: the page is analysed again and the quality picked anew.
+      toast(t("analyzing"));
+      r = await addLink(task.source_url, "", "", false, { off: true });
+    }
+    if (r.ok) { toast(t("added", { n: r.name })); goTab("queue"); }
+    else if (r.auth) openAdd(task.source_url);
+    else if (!r.cancelled) toast(r.error || t("err_generic"), true);
+  }
+
   async function openTask(task) {
     if (!task || task.status !== "done") return;
     if (!phone.openFile(task.id, task.dest)) toast(t("open_failed"), true);
@@ -558,9 +574,11 @@
   }
   function openDetails(task) {
     state.detailsId = task.id;
-    const rec = openSheet(`<div id="det">${detailsHtml(task)}</div><div class="s-actions">${btn("det-copy", "ghost", t("copy_link"), "copy")}${btn("det-close", "primary", t("close"))}</div>`, { onClose: () => { state.detailsId = null; } });
+    const again = canRedownload(task) ? btn("det-again", "ghost", t("a_redownload"), "retry") : "";
+    const rec = openSheet(`<div id="det">${detailsHtml(task)}</div><div class="s-actions">${again}${btn("det-copy", "ghost", t("copy_link"), "copy")}${btn("det-close", "primary", t("close"))}</div>`, { onClose: () => { state.detailsId = null; } });
     $("#det-copy", rec.body).onclick = () => { phone.copy(task.source_url); toast(t("link_copied")); };
     $("#det-close", rec.body).onclick = () => rec.close();
+    if (again) $("#det-again", rec.body).onclick = () => { rec.close(); redownload(task); };
   }
   function refreshDetails() {
     if (!state.detailsId) return;
@@ -575,6 +593,7 @@
     const items = [];
     if (one && one.status === "done") items.push(["open", "open", t("a_open")], ["share", "link", t("a_share")]);
     if (one) items.push(["details", "info", t("details")]);
+    if (one && canRedownload(one)) items.push(["again", "retry", t("a_redownload")]);
     items.push(["copy", "copy", t("copy_link")]);
     if (aiConnected()) {
       if (one && one.status !== "done") items.push(["askai", "sparkle", t("ai_ask_download")]);
@@ -586,6 +605,7 @@
       if (!m) return;
       rec.close();
       if (m.dataset.m === "open") openTask(one);
+      if (m.dataset.m === "again") { clearSelection(); redownload(one); }
       if (m.dataset.m === "share" && !phone.share(one.id, one.dest)) toast(t("open_failed"), true);
       if (m.dataset.m === "details") { clearSelection(); openDetails(one); }
       if (m.dataset.m === "askai") { clearSelection(); openTaskHelp(one); }
@@ -645,12 +665,108 @@
     return id;
   }
 
-  /** Adds one link. Returns {ok, name} or {auth:true} or {error}. */
-  async function addLink(url, folder = "", nameOverride = "") {
-    let name = null;
+  /* ---------------- video and audio streams ---------------- */
+
+  /**
+   * Downloads a stream or a site's media: the person picks a quality (audio that comes separately is merged by the
+   * core), and only the plan the core offered is sent back. Returns like [addLink], plus {cancelled:true}.
+   */
+  async function addMedia(url, info, folder = "", nameOverride = "", auto = false) {
+    // Every finished file is checked with FFprobe and merged with FFmpeg: without them nothing can be delivered,
+    // so say it now instead of failing after the download.
+    const tools = await invoke("tools_status").catch(() => null);
+    if (!tools || !tools.ffmpeg_found) return { error: t("media_no_ffmpeg") };
+    const items = ((info && info.items) || []).filter((i) => i.options && i.options.length).slice(0, 100);
+    if (!items.length) return { error: t("media_no_options") };
+    const chosen = auto ? items.map((item) => ({ item, option: item.options[0] })) : await pickMedia(info, items);
+    if (!chosen || !chosen.length) return { cancelled: true };
+    const payload = chosen.map(({ item, option }) => ({
+      source_url: url,
+      title: String(nameOverride || item.title || info.title || nameFromUrl(url)).slice(0, 200),
+      plan: option.plan,
+    }));
+    try {
+      const ids = await invoke("add_media", { items: payload });
+      if (folder) ids.forEach((id) => phone.setTaskFolder(id, `${saveBase()}/${folder}`));
+      return { ok: true, name: payload.length > 1 ? String(info.title || payload[0].title) : payload[0].title };
+    } catch (e) { return { error: errText(e) }; }
+  }
+
+  /** The quality chooser: resolves to [{item, option}] or null when dismissed. */
+  function pickMedia(info, items) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; resolve(v); } };
+      const many = items.length > 1;
+      const optionText = (o) => `${o.label}${o.est_size ? ` · ${fmtBytes(o.est_size)}` : ""}${o.needs_mux ? ` · ${t("media_merge")}` : ""}`;
+      const rows = items.map((item, i) => `<div class="media-item">
+          ${many ? `<label class="media-pick"><input type="checkbox" data-i="${i}" checked> <b dir="auto">${esc(item.title || info.title || "")}</b></label>` : ""}
+          <select class="media-q" data-i="${i}" dir="ltr" aria-label="${esc(t("media_quality"))}">${item.options.map((o, j) => `<option value="${j}">${esc(optionText(o))}</option>`).join("")}</select>
+        </div>`).join("");
+      const rec = openSheet(`<h3 class="s-title">${icon("list")} ${esc(t("media_title"))}</h3>
+        <p class="s-sub" dir="auto">${esc(info.title || "")}</p>
+        <div class="media-list">${rows}</div>
+        <div class="s-actions">${btn("media-cancel", "ghost", t("cancel"))}${btn("media-ok", "primary", t("media_download"), "check")}</div>`,
+        { onClose: () => finish(null) });
+      $("#media-cancel", rec.body).onclick = () => rec.close();
+      $("#media-ok", rec.body).onclick = () => {
+        const out = [];
+        items.forEach((item, i) => {
+          const box = $(`input[data-i="${i}"]`, rec.body);
+          if (box && !box.checked) return;
+          out.push({ item, option: item.options[Number($(`select[data-i="${i}"]`, rec.body).value)] });
+        });
+        finish(out);
+        rec.close(true);
+      };
+    });
+  }
+
+  /* ---- downloads the person already has ---- */
+  function askDuplicate(text, choices) {
+    return new Promise((resolve) => {
+      let answer = null;
+      const rec = openSheet(`<h3 class="s-title">${icon("copy")} ${esc(t("dup_title"))}</h3><p class="s-sub" dir="auto">${esc(text)}</p>
+        <div class="s-actions col">${choices.map(([id, cls, label]) => `<button type="button" class="btn ${cls}" data-dup="${id}"><span>${esc(label)}</span></button>`).join("")}</div>`,
+        { onClose: () => resolve(answer) });   // the back button and a tap outside give up
+      rec.body.onclick = (e) => { const b = e.target.closest("[data-dup]"); if (b) { answer = b.dataset.dup; rec.close(); } };
+    });
+  }
+
+  /**
+   * Null when the download should be added, else what addLink returns. `dup` is shared by one list of links, which
+   * is asked about once; {off:true} is for a download the person has just asked to have again.
+   */
+  async function passDuplicates(query, dup) {
+    if (dup.off) return null;
+    const found = (await invoke("find_duplicates", query).catch(() => []) || [])
+      // A finished file is moved to Download: missing from the app's own folder is not missing.
+      .filter((d) => d.status !== "done" || d.file_exists || !!state.published[d.task_id]);
+    if (!found.length) return null;
+    if (dup.batch) {
+      dup.answer ??= (await askDuplicate(t("dup_q_batch", { n: found[0].name }), [["skip", "ghost", t("dup_skip_all")], ["add", "primary", t("dup_add_all")]])) || "skip";
+      return dup.answer === "add" ? null : { cancelled: true };
+    }
+    const old = found.find((d) => d.task_id && (d.status === "paused" || d.status === "failed"));
+    const done = found.find((d) => d.task_id && d.status === "done");
+    const shown = old || done || found[0];
+    const choices = [["add", old ? "ghost" : "primary", t("dup_again")], ["cancel", "ghost", t("cancel")]];
+    if (old) choices.unshift(["resume", "primary", t("dup_resume")]);
+    else if (done) choices.unshift(["open", "ghost", t("a_open")]);
+    const answer = await askDuplicate(`${t("dup_q_" + shown.reason, { n: shown.name })} ${t("dup_keeps")}`, choices);
+    if (answer === "add") return null;
+    if (answer === "resume") { await act(old.task_id, "resume"); return { cancelled: true, handled: "resume" }; }
+    if (answer === "open") { openTask(state.tasks.get(done.task_id)); return { cancelled: true, handled: "open" }; }
+    return { cancelled: true };
+  }
+
+  /** Adds one link. Returns {ok, name}, {auth:true}, {cancelled:true} or {error}. */
+  async function addLink(url, folder = "", nameOverride = "", auto = false, dup = {}) {
+    let name = null, size = null;
     try {
       const a = await invoke("analyze_link", { url });
-      if (a && a.kind === "file") { name = a.name; url = a.url || url; }
+      if (a && a.kind === "media") return (await passDuplicates({ url }, dup)) || await addMedia(url, a.info, folder, nameOverride, auto);
+      if (a && a.kind === "file") { name = a.name; url = a.url || url; size = a.size; }
       else if (FILE_EXT.has(extOf(nameFromUrl(url)))) name = nameFromUrl(url);     // a plain video/audio file link
       else return { error: t("unsupported_link") };
     } catch (e) {
@@ -661,6 +777,10 @@
       name = fallback;
     }
     if (nameOverride) name = nameOverride;
+    const query = { url, name: name || nameFromUrl(url) };
+    if (Number.isInteger(size) && size > 0) query.size = size;
+    const stopped = await passDuplicates(query, dup);
+    if (stopped) return stopped;
     try { await addOne(url, name, folder); return { ok: true, name }; } catch (e) { return { error: errText(e) }; }
   }
 
@@ -726,6 +846,8 @@
       const r = await addLink(url, folder, pickName);
       ok.disabled = false;
       if (r.ok) { rec.close(true); toast(t("added", { n: r.name })); goTab("queue"); maybeAskNotifications(); return; }
+      if (r.handled) { rec.close(true); if (r.handled === "resume") goTab("queue"); return; }
+      if (r.cancelled) return say("");
       if (r.auth) return askAuth(url);
       say(r.error || t("err_generic"), "bad");
     };
@@ -743,7 +865,8 @@
         const withAuth = `${m[1]}${encodeURIComponent(u)}:${encodeURIComponent(p)}@${m[2]}`;
         const r = await addLink(withAuth, folder);
         if (r.ok) { rec.close(true); toast(t("added", { n: r.name })); goTab("queue"); maybeAskNotifications(); }
-        else { const box = $("#auth-msg", rec.body); box.hidden = false; box.className = "s-msg bad"; box.textContent = r.auth ? t("auth_wrong") : r.error; }
+        else if (r.handled) rec.close(true);
+        else if (!r.cancelled) { const box = $("#auth-msg", rec.body); box.hidden = false; box.className = "s-msg bad"; box.textContent = r.auth ? t("auth_wrong") : r.error; }
       };
     };
     ok.onclick = () => {
@@ -769,14 +892,15 @@
     ok.onclick = async () => {
       const list = urls();
       ok.disabled = true; ta.disabled = true;
-      let added = 0, failed = 0;
+      let added = 0, failed = 0, skipped = 0;
+      const dup = { batch: true, answer: null };
       for (let i = 0; i < list.length; i++) {
         msg.hidden = false; msg.className = "s-msg busy"; msg.textContent = t("batch_progress", { i: num(i + 1, 0), n: num(list.length, 0) });
-        const r = await addLink(list[i]);
-        if (r.ok) added++; else failed++;
+        const r = await addLink(list[i], "", "", true, dup);   // many links at once: the first (best) quality of each
+        if (r.ok) added++; else if (r.cancelled) skipped++; else failed++;
       }
       rec.close(true);
-      toast(t(failed ? "batch_done_some" : "batch_done", { n: num(added, 0), f: num(failed, 0) }), failed > 0 && added === 0);
+      toast(t(failed ? "batch_done_some" : "batch_done", { n: num(added, 0), f: num(failed, 0) }) + (skipped ? ` ${t("dup_batch_skipped", { n: num(skipped, 0) })}` : ""), failed > 0 && added === 0);
       if (added) { goTab("queue"); maybeAskNotifications(); }
     };
   }
@@ -895,7 +1019,7 @@
       ],
     },
     network: {
-      icon: "globe", rows: () => [
+      icon: "globe", extra: () => proxyCredPage(), rows: () => [
         { key: "connect_timeout_secs", label: "set_connect_to", type: "choice", options: secChoices([10, 15, 30, 60]), get: () => state.settings.connect_timeout_secs, set: (v) => saveSettings({ connect_timeout_secs: v }) },
         { key: "read_timeout_secs", label: "set_read_to", type: "choice", options: secChoices([15, 30, 60, 120]), get: () => state.settings.read_timeout_secs, set: (v) => saveSettings({ read_timeout_secs: v }) },
         { key: "proxy", label: "set_proxy", desc: "set_proxy_d", type: "text", ph: "http://host:port", get: () => state.settings.proxy || "", set: (v) => saveSettings({ proxy: v.trim() }) },
@@ -987,6 +1111,13 @@
       <div class="row static"><div class="r-main"><b>${esc(t("notif_state"))}</b></div><span class="pill ${on ? "ok" : "off"}">${esc(t(on ? "notif_on" : "notif_off"))}</span></div>
       <div class="s-actions">${btn("notif-act", on ? "ghost" : "primary", t(on ? "notif_open_settings" : "notif_allow"), "bell")}</div>`;
   }
+  /** Whether a proxy password is stored; its value never reaches the page. */
+  function proxyCredPage() {
+    const st = state.settings && state.settings.proxy_credentials;
+    if (st === "saved") return `<div class="row static"><div class="r-main"><b>${esc(t("proxy_cred"))}</b></div><span class="pill ok">${esc(t("proxy_cred_saved"))}</span></div><div class="s-actions">${btn("proxy-cred-clear", "ghost", t("proxy_cred_remove"))}</div>`;
+    if (st === "needs_reentry") return `<p class="note">${esc(t("proxy_cred_reenter"))}</p>`;
+    return "";
+  }
   function aboutPage() {
     const v = phone.version();
     return `<p class="note">${esc(t("about_text"))}</p><dl class="kv"><dt>${esc(t("about_version"))}</dt><dd class="ltr">${esc(v || "—")}</dd></dl>`;
@@ -1014,6 +1145,8 @@
     if (state.sub === "ai") bindAi(box);
     const od = $("#open-dl", box);
     if (od) od.onclick = () => { if (!phone.openDownloads()) toast(t("open_failed"), true); };
+    const pc = $("#proxy-cred-clear", box);
+    if (pc) pc.onclick = async () => { try { state.settings = await invoke("clear_proxy_credentials"); } catch (e) { toast(errText(e), true); } renderSettings(); };
     const a = $("#notif-act", box);
     if (a) a.onclick = () => { if (phone.notificationsAllowed()) phone.openNotificationSettings(); else phone.requestNotifications(); setTimeout(renderSettings, 1500); };
   }

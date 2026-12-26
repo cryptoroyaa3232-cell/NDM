@@ -28,6 +28,10 @@ let n = 0;
 const mk = (title, status, progress = 0.3) => { const id = 't' + (++n); const t = { id, title, source_url: 'https://x/' + title, job: { type: 'file', url: 'https://x/' + title }, dest: '/sdcard/Android/data/app.nova.android/files/Download/' + title, status, progress, downloaded: progress * 1000, total: 1000, speed: status === 'downloading' ? 500 : 0, error: null, created_ms: n }; tasks.set(id, t); return t; };
 mk('a-video.mp4', 'downloading'); mk('b.zip', 'paused', 0.5); mk('c.pdf', 'done', 1); mk('فایل فارسی.rar', 'queued', 0); { const f = mk('broken.mp3', 'failed', 0.2); f.error = { code: 'http', message: 'HTTP 403', message_fa: 'خطای ۴۰۳' }; }
 const log = { invokes: [], opened: [], toasts: [] };
+const plan = (tag) => ({ title: tag, streams: [], output_ext: 'mp4' });
+const mediaInfo = (url) => ({ source_url: url, title: 'Stream', items: (/list/.test(url) ? ['One', 'Two'] : ['Stream']).map((title) => ({ id: title, title, options: [
+  { id: 'hd', label: '720p HD', est_size: 2000000, needs_mux: true, plan: plan(title + '-720') },
+  { id: 'sd', label: '360p', est_size: null, needs_mux: false, plan: plan(title + '-360') }] })) });
 const engine = {
   list_tasks: () => [...tasks.values()],
   get_settings: () => settings,
@@ -35,9 +39,12 @@ const engine = {
   pause_task: ({ id }) => { tasks.get(id).status = 'paused'; push(tasks.get(id)); return null; },
   resume_task: ({ id }) => { tasks.get(id).status = 'downloading'; push(tasks.get(id)); return null; },
   remove_task: ({ id }) => { tasks.delete(id); w.__nova.event('task-removed', JSON.stringify(id)); return null; },
-  analyze_link: ({ url }) => ({ kind: 'file', url, name: 'new.iso', size: 10, resumable: true }),
-  add_file: ({ url, name }) => { const t = mk(name, 'queued', 0); push(t); return t.id; },
+  analyze_link: ({ url }) => (/\.(m3u8|mpd)/.test(url) ? { kind: 'media', info: mediaInfo(url) } : { kind: 'file', url, name: 'new.iso', size: 10, resumable: true }),
+  tools_status: () => ({ ffmpeg_found: log.noFfmpeg !== true, ytdlp_found: false }),
+  add_media: ({ items }) => { (log.media ||= []).push(items); return items.map((i) => mk(i.title, 'queued', 0).id); },
+  add_file: ({ url, name }) => { (log.added ||= []).push({ url, name }); const t = mk(name, 'queued', 0); push(t); return t.id; },
   cancel_analyze: () => null,
+  find_duplicates: (q) => (log.dupQueries ||= []).push(q) && (w.__dups ? w.__dups(q) : []),
   grab_start: () => 'g1',
   grab_status: () => ({ id: 'g1', state: 'done', progress: { pages_visited: 3, files_found: 2 }, error: null }),
   grab_files: () => [{ url: 'https://s/a.jpg', name: 'a.jpg', ext: 'jpg', kind: 'image', page: 'https://s/' }, { url: 'https://s/b.jpg', name: 'b.jpg', ext: 'jpg', kind: 'image', page: 'https://s/' }],
@@ -444,6 +451,97 @@ T.goTab('queue', { animate: false });
   check(log.deletedKey === true && !w.localStorage.getItem('ndm_ai_history'), 'deleting the key removes it and the chat history');
   w.__nova.back();
   T.goTab('queue', { animate: false });
+}
+
+// video streams: a quality is chosen, and only the offered plan goes back
+const addByLink = async (url) => { $('#fab').click(); await wait(60); $$('#add-url').pop().value = url; $$('#add-ok').pop().click(); await wait(300); };
+await addByLink('https://v.example/clip.m3u8');
+check($$('.media-q').length === 1 && $$('.media-q option').length === 2, 'a stream offers its qualities');
+check(/720p HD/.test($('.media-q option').textContent) && !log.media, 'nothing is added before a quality is chosen');
+$('.media-q').value = '1'; $('#media-ok').click(); await wait(300);
+check(log.media?.length === 1 && log.media[0][0].plan.title === 'Stream-360' && log.media[0][0].source_url === 'https://v.example/clip.m3u8', 'the chosen plan, exactly as offered, is sent with add_media');
+// a playlist: items can be left out
+await addByLink('https://v.example/list.m3u8');
+check($$('.media-pick input').length === 2, 'a playlist lists its items');
+$$('.media-pick input').pop().click(); $('#media-ok').click(); await wait(300);
+check(log.media.length === 2 && log.media[1].length === 1 && log.media[1][0].title === 'One', 'only the ticked items are added');
+// cancelling the chooser adds nothing and keeps the add dialog
+await addByLink('https://v.example/clip.mpd');
+$('#media-cancel').click(); await wait(300);
+check(log.media.length === 2 && $('#add-url') !== null, 'cancelling the quality chooser adds nothing');
+while (document_sheets()) { w.__nova.back(); await wait(250); }
+// without FFmpeg the phone says so instead of starting a download that cannot finish
+log.noFfmpeg = true;
+await addByLink('https://v.example/clip.m3u8');
+check(document_sheets() === 1 && /FFmpeg/.test($('#add-msg').textContent) && log.media.length === 2, 'without FFmpeg the reason is shown and nothing is added');
+log.noFfmpeg = false;
+while (document_sheets()) { w.__nova.back(); await wait(250); }
+
+// ---- download again, and the warning about a download that is already there
+{
+  while (document_sheets()) { w.__nova.back(); await wait(250); }
+  const hold = async (id) => { card(id).dispatchEvent(new w.MouseEvent('pointerdown', { bubbles: true, clientX: 5, clientY: 5 })); await wait(600); };
+  const menu = async (id) => { await hold(id); $('#sel-more').click(); await wait(40); };
+  const added = () => (log.added || []).length;
+  const asked = () => !!$('.sheet [data-dup]');
+  const answer = async (v) => { $$(`[data-dup="${v}"]`).pop().click(); await wait(450); };
+  const addLinkByHand = async (url) => { $('#fab').click(); await wait(300); $('#add-url').value = url; $('#add-ok').click(); await wait(350); };
+  const closeAll = async () => { while (document_sheets()) { w.__nova.back(); await wait(250); } $('#sel-close').click(); await wait(100); };
+
+  const done = mk('again.apk', 'done', 1); push(done); await wait(200);
+  await menu(done.id);
+  check(!!$('[data-m="again"]'), 'a finished download offers "download again"');
+  let before = added(); $$('[data-m="again"]').pop().click(); await wait(450);
+  check(added() === before + 1 && log.added.at(-1).url === 'https://x/again.apk' && log.added.at(-1).name === 'again.apk', 'it adds the same link again');
+  check(!asked(), 'and does not warn about what the person just chose');
+  await closeAll();
+  const busy = mk('busy.bin', 'downloading', 0.2); push(busy); await wait(200);
+  await menu(busy.id);
+  check(!$('[data-m="again"]'), 'not offered while it is still downloading');
+  await closeAll();
+  await menu(done.id); $$('[data-m="details"]').pop().click(); await wait(100);
+  check(!!$('#det-again'), 'the details sheet offers it too');
+  before = added(); $('#det-again').click(); await wait(450);
+  check(added() === before + 1, 'and it works from there');
+  await closeAll();
+
+  const paused = { reason: 'same_link', task_id: 't2', name: 'new.iso', path: '/a/new.iso', status: 'paused', file_exists: false };
+  w.__dups = () => [paused];
+  before = added(); await addLinkByHand('https://files.example/new.iso');
+  check(asked() && added() === before, 'adding a known link warns before anything is added');
+  check(log.dupQueries.at(-1).name === 'new.iso' && log.dupQueries.at(-1).size === 10, 'the name and size are compared too');
+  await answer('cancel');
+  check(added() === before && !!$('#add-url'), '"cancel" adds nothing and goes back to the add sheet');
+  await closeAll();
+  const resumes = () => log.invokes.filter((c) => c === 'resume_task').length;
+  const resumed = resumes(); await addLinkByHand('https://files.example/new.iso'); await answer('resume');
+  check(resumes() === resumed + 1 && added() === before && !$('#add-url'), 'the unfinished one can be continued instead');
+  await addLinkByHand('https://files.example/new.iso'); await answer('add');
+  check(added() === before + 1, '"download again" adds it');
+  await closeAll();
+
+  // A published file has left the app's own folder but is still in Download.
+  const published = { reason: 'same_file', task_id: 't3', name: 'c.pdf', path: '/a/c.pdf', status: 'done', file_exists: false };
+  w.__dups = () => [published];
+  before = added(); await addLinkByHand('https://files.example/other.iso');
+  check(asked() && added() === before, 'a finished, published download is still warned about');
+  const opened = log.opened.length; await answer('open');
+  check(log.opened.length === opened + 1 && added() === before, 'and can be opened instead');
+  await closeAll();
+  w.__dups = () => [{ ...published, task_id: 'gone' }];
+  await addLinkByHand('https://files.example/other.iso');
+  check(!asked() && added() === before + 1, 'a finished download whose file is really gone is not');
+  await closeAll();
+
+  w.__dups = (q) => (/dup/.test(q.url) ? [paused] : []);
+  $('#fab').click(); await wait(300); $('#add-batch').click(); await wait(300);
+  $('#batch-text').value = 'https://f.example/dup1.iso https://f.example/fresh.iso https://f.example/dup2.iso';
+  $('#batch-text').dispatchEvent(new w.Event('input')); before = added(); $('#batch-ok').click(); await wait(350);
+  check(asked(), 'a list of links asks once');
+  await answer('skip'); await wait(300);
+  check(!asked() && added() === before + 1, 'and skips every duplicate with that one answer');
+  w.__dups = null;
+  await closeAll();
 }
 
 // removed events

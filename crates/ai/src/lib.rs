@@ -23,7 +23,8 @@ use tokio_util::sync::CancellationToken;
 pub use error::AiStatus as Status;
 
 /// Kinds of change the assistant may propose. Each one only ever runs after the user confirms it.
-pub const ACTION_KINDS: &[&str] = &["pause", "resume", "remove_from_list", "set_speed_limit_kbps", "set_connections", "set_max_concurrent"];
+pub const ACTION_KINDS: &[&str] =
+    &["pause", "resume", "remove_from_list", "set_speed_limit_kbps", "set_connections", "set_max_concurrent"];
 pub const CATEGORIES: &[&str] = &["video", "music", "compressed", "documents", "programs", "images", "other"];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -225,21 +226,35 @@ fn clean_actions(v: &Value, known: &HashSet<String>) -> Vec<Action> {
             _ => false,
         };
         if ok {
-            out.push(Action { kind: kind.to_string(), id, value, label: clip(a["label"].as_str().unwrap_or(kind), 60) });
+            out.push(Action {
+                kind: kind.to_string(),
+                id,
+                value,
+                label: clip(a["label"].as_str().unwrap_or(kind), 60),
+            });
         }
     }
     out
 }
 
 fn clean_name(raw: &str) -> String {
-    let n: String = raw.chars().filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')).collect();
+    let n: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .collect();
     n.trim().trim_matches('.').chars().take(120).collect()
 }
 
 fn clean_folder(raw: &str) -> String {
     raw.replace('\\', "/")
         .split('/')
-        .map(|p| p.chars().filter(|c| !c.is_control() && !matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|')).collect::<String>().trim().to_string())
+        .map(|p| {
+            p.chars()
+                .filter(|c| !c.is_control() && !matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+                .collect::<String>()
+                .trim()
+                .to_string()
+        })
         .filter(|p| !p.is_empty() && p != "." && p != "..")
         .take(2)
         .map(|p| p.chars().take(40).collect::<String>())
@@ -267,10 +282,10 @@ impl Ai {
 
     fn start(&self, id: &str) -> CancellationToken {
         let t = CancellationToken::new();
-        if let Ok(mut m) = self.inflight.lock() {
-            if let Some(old) = m.insert(id.to_string(), t.clone()) {
-                old.cancel();
-            }
+        if let Ok(mut m) = self.inflight.lock()
+            && let Some(old) = m.insert(id.to_string(), t.clone())
+        {
+            old.cancel();
         }
         t
     }
@@ -305,7 +320,14 @@ impl Ai {
         }
     }
 
-    async fn ask(&self, p: &Params, rid: &str, system_text: &str, contents: Vec<Content>, schema: Value) -> Result<Value, AiError> {
+    async fn ask(
+        &self,
+        p: &Params,
+        rid: &str,
+        system_text: &str,
+        contents: Vec<Content>,
+        schema: Value,
+    ) -> Result<Value, AiError> {
         let token = self.start(rid);
         let r = self.gemini.generate(&p.api_key, &p.model, system_text, &contents, Some(schema), &token).await;
         self.finish(rid);
@@ -313,7 +335,13 @@ impl Ai {
     }
 
     /// The assistant. `ctx` is the user's download list, only when they allowed sharing it.
-    pub async fn chat(&self, p: &Params, rid: &str, history: Vec<Msg>, ctx: Option<Context>) -> Result<ChatReply, AiError> {
+    pub async fn chat(
+        &self,
+        p: &Params,
+        rid: &str,
+        history: Vec<Msg>,
+        ctx: Option<Context>,
+    ) -> Result<ChatReply, AiError> {
         let mut contents: Vec<Content> = history
             .iter()
             .rev()
@@ -371,14 +399,23 @@ impl Ai {
             category: clean_category(v["category"].as_str().unwrap_or("")),
             folder: clean_folder(v["folder"].as_str().unwrap_or("")),
             risk: risk.into(),
-            reasons: v["reasons"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).map(|x| clip(x, 160)).take(5).collect()).unwrap_or_default(),
+            reasons: v["reasons"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|x| x.as_str()).map(|x| clip(x, 160)).take(5).collect())
+                .unwrap_or_default(),
             note: clip(v["note"].as_str().unwrap_or(""), 240),
             local_signals: risk::signals(url),
         })
     }
 
     /// Why a download is stuck or failed, and what to try.
-    pub async fn task_help(&self, p: &Params, rid: &str, task: DownloadInfo, settings: Option<SettingsInfo>) -> Result<TaskHelp, AiError> {
+    pub async fn task_help(
+        &self,
+        p: &Params,
+        rid: &str,
+        task: DownloadInfo,
+        settings: Option<SettingsInfo>,
+    ) -> Result<TaskHelp, AiError> {
         let known: HashSet<String> = [task.id.clone()].into();
         let data = json!({ "download": download_json(&task), "settings": settings });
         let t = "Explain why this one download is stuck or failed, in plain words, and give up to five steps to fix it. Offer an action only when it would really help.";
@@ -390,7 +427,10 @@ impl Ai {
         let v = self.ask(p, rid, &system(&p.lang, t), contents, schema).await?;
         Ok(TaskHelp {
             explanation: clip(v["explanation"].as_str().unwrap_or(""), 600),
-            steps: v["steps"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).map(|x| clip(x, 240)).take(5).collect()).unwrap_or_default(),
+            steps: v["steps"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|x| x.as_str()).map(|x| clip(x, 240)).take(5).collect())
+                .unwrap_or_default(),
             actions: clean_actions(&v["actions"], &known),
         })
     }
@@ -399,7 +439,10 @@ impl Ai {
     pub async fn categorize(&self, p: &Params, rid: &str, items: Vec<CatItem>) -> Result<Vec<Suggestion>, AiError> {
         let items: Vec<CatItem> = items.into_iter().take(40).collect();
         let known: HashSet<String> = items.iter().map(|i| i.id.clone()).collect();
-        let list: Vec<Value> = items.iter().map(|i| json!({ "id": i.id, "name": clip(&i.name, 120), "source": redact_url(&i.url), "bytes": i.size })).collect();
+        let list: Vec<Value> = items
+            .iter()
+            .map(|i| json!({ "id": i.id, "name": clip(&i.name, 120), "source": redact_url(&i.url), "bytes": i.size }))
+            .collect();
         let t = "For each download suggest a category, a cleaner file name that keeps the extension, and a short folder name. Keep names the user chose when they are already clear.";
         let contents = vec![Content { role: "user", text: format!("<data>{}</data>", Value::Array(list)) }];
         let schema = json!({ "type": "ARRAY", "items": { "type": "OBJECT", "properties": {

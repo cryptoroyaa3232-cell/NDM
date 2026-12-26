@@ -43,7 +43,11 @@ try:
         # ================= desktop (IDM layout), light, tools missing -> auto install
         page = new_page(b, 1180, 760, "light", missing=True)
         page.wait_for_selector("#empty:not([hidden])")
-        assert page.get_attribute("html", "dir") == "rtl" and page.get_attribute("html", "data-ui") == "idm"
+        # The Windows UI is only the IDM-style layout (the Android and Windows UIs were split; there is no layout switch
+        # and no `data-ui`, which jsdom_smoke.mjs and apps/android/dev/split_check.mjs assert). The contract is the
+        # real structure: menu bar, toolbar and category tree.
+        assert page.get_attribute("html", "dir") == "rtl" and page.get_attribute("html", "data-ui") is None
+        assert all(page.locator(sel).is_visible() for sel in ("#menubar", "#toolbar", "#tree")), "IDM layout is missing"
         page.wait_for_selector(".ring-spin")
         page.wait_for_selector("#banner[hidden]", state="attached", timeout=15000)
         page.wait_for_timeout(2200); page.screenshot(path=out / "01-empty-light.png")
@@ -63,8 +67,15 @@ try:
         page.fill("#search", ""); page.wait_for_timeout(300)
         page.click('.th[data-key="name"]'); assert page.get_attribute('.th[data-key="name"]', "data-sort") == "asc"
         n = page.locator(".row").count()
-        page.keyboard.press("Control+n"); page.fill("#add-url", "https://example.com/setup.exe"); page.click("#add-ok")   # duplicate -> confirm auto-accepted
+        page.keyboard.press("Control+n"); page.fill("#add-url", "https://example.com/setup.exe"); page.click("#add-ok")
         page.wait_for_selector("#btn-start"); close_dialog(page, "#dlg-add")
+        # a link that is already in the list is warned about, in the app's own dialog
+        page.evaluate("window.__duplicates = () => [{ reason: 'same_link', task_id: 't1', name: 'setup.exe', path: 'C:/Downloads/setup.exe', status: 'paused' }]")
+        page.wait_for_timeout(300)
+        page.keyboard.press("Control+n"); page.fill("#add-url", "https://example.com/setup.exe"); page.click("#add-ok")
+        page.wait_for_selector("dialog.ask[open]"); page.wait_for_timeout(500); page.screenshot(path=out / "03b-duplicate.png")
+        page.click('dialog.ask [data-v="add"]'); page.wait_for_selector("#btn-start"); close_dialog(page, "#dlg-add")
+        page.evaluate("window.__duplicates = null")
 
         # shortcuts: F1 help, remap, Ctrl+Shift+D theme toggle
         page.keyboard.press("F1"); page.wait_for_selector("#keys-list kbd"); page.screenshot(path=out / "04-shortcuts.png")
@@ -80,7 +91,8 @@ try:
         page.click('.row[data-status="downloading"] .bar'); page.wait_for_selector('.row[data-status="paused"]')
         assert page.locator("#dlg-status").count() == 0
         page.click(".row >> nth=0", button="right"); page.wait_for_selector("#ctx:not([hidden])"); page.keyboard.press("Escape")
-        page.keyboard.press("Control+t"); page.wait_for_selector("#sc-save"); page.click("#sc-save"); page.wait_for_selector("#dlg-sched:not([open])", state="attached")
+        page.keyboard.press("Control+t"); page.wait_for_selector("#sc-add"); page.click("#sc-add"); page.wait_for_selector("#sc-save"); page.click("#sc-save")
+        page.wait_for_selector(".sched-row"); page.click("#sc-close"); page.wait_for_selector("#dlg-sched:not([open])", state="attached")
         page.keyboard.press("Control+l"); page.wait_for_selector("#pop:not([hidden])"); page.click('#pop [data-v="512"]')
         page.wait_for_function("document.querySelector('#sb-limit').textContent.trim().length > 0")
 
@@ -148,8 +160,11 @@ try:
 
         # risky file asks first (mock raises risky_file once)
         page.evaluate("window.__riskyOnce = true")
-        page.dblclick('.row:has-text("setup-2.4.1.exe")'); page.wait_for_timeout(300)
+        page.dblclick('.row:has-text("setup-2.4.1.exe")'); page.wait_for_selector("dialog.ask[open]")
+        assert page.evaluate("window.__openedRisky !== true"), "opened before the person agreed"
+        page.click('dialog.ask [data-v="yes"]'); page.wait_for_timeout(300)
         assert page.evaluate("window.__openedRisky === true")
+        assert page.evaluate("window.__nativeConfirms === 0"), "window.confirm was used"
         page.close()
 
         # ================= a narrow window stays the Windows layout

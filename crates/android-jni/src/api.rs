@@ -54,7 +54,7 @@ impl Default for Task {
 fn code_of(e: &DownloadError) -> &'static str {
     match e {
         DownloadError::Cancelled => "cancelled",
-        DownloadError::BlockedHost(_) | DownloadError::InvalidUrl(_) => "blocked",
+        DownloadError::BlockedHost(_) | DownloadError::InvalidUrl(_) | DownloadError::ProxyUnverifiable(_) => "blocked",
         DownloadError::Integrity(_) | DownloadError::SourceChanged(_) => "integrity",
         DownloadError::Io(_) | DownloadError::DestinationExists(_) => "io",
         DownloadError::Network(_) | DownloadError::HttpStatus { .. } | DownloadError::Truncated { .. } => "network",

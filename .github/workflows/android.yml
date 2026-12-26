@@ -121,7 +121,21 @@ jobs:
 
       - name: Kotlin unit tests
         working-directory: apps/android
-        run: gradle --no-daemon testDebugUnitTest
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            if gradle --no-daemon testDebugUnitTest; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "::error::Kotlin unit tests failed after 5 attempts."
+              exit 1
+            fi
+            delay=$((attempt * 20))
+            echo "::warning::Kotlin test attempt $attempt failed; retrying in ${delay}s (this can happen when Maven Central rate-limits dependency downloads)."
+            sleep "$delay"
+          done
 
       - name: Collect
         shell: bash

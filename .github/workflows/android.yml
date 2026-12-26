@@ -87,27 +87,23 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          KS="$RUNNER_TEMP/nova.jks"
-          if [ -n "${KEYSTORE_B64}" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$KS"
-            ALIAS="$KEY_ALIAS"; STOREPASS="$KEYSTORE_PASSWORD"; KEYPASS="$KEY_PASSWORD"
-            echo "Using the project's signing key."
-          else
-            # No secrets configured: a throw-away key makes an installable APK, but every build has a
-            # different signature, so it cannot update a previous install. Add the secrets for real releases.
-            ALIAS=nova; STOREPASS=$(openssl rand -hex 16); KEYPASS="$STOREPASS"
-            keytool -genkeypair -keystore "$KS" -alias "$ALIAS" -keyalg RSA -keysize 3072 -validity 10000 \
-              -storepass "$STOREPASS" -keypass "$KEYPASS" -dname "CN=Nova test build"
-            echo "::warning::No signing secrets: using a throw-away key (test build)."
-          fi
+          : "${KEYSTORE_B64:?Missing repository secret ANDROID_KEYSTORE_BASE64}"
+          : "${KEYSTORE_PASSWORD:?Missing repository secret ANDROID_KEYSTORE_PASSWORD}"
+          : "${KEY_ALIAS:?Missing repository secret ANDROID_KEY_ALIAS}"
+          : "${KEY_PASSWORD:?Missing repository secret ANDROID_KEY_PASSWORD}"
+
+          KS="$RUNNER_TEMP/nova-release.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KS"
+          test -s "$KS"
+          keytool -list -keystore "$KS" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+
           {
             echo "NOVA_KEYSTORE_PATH=$KS"
-            echo "NOVA_KEYSTORE_PASSWORD=$STOREPASS"
-            echo "NOVA_KEY_ALIAS=$ALIAS"
-            echo "NOVA_KEY_PASSWORD=$KEYPASS"
+            echo "NOVA_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "NOVA_KEY_ALIAS=$KEY_ALIAS"
+            echo "NOVA_KEY_PASSWORD=$KEY_PASSWORD"
           } >> "$GITHUB_ENV"
-          echo "::add-mask::$STOREPASS"
-
+          echo "::add-mask::$KEYSTORE_PASSWORD"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"

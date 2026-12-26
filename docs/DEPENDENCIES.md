@@ -69,6 +69,14 @@ backslash paths.
 * **What ends it.** A maintained `chrono`, or `m3u8-rs`/`librqbit` moving to another date crate. Re-evaluated when either
   releases.
 
+### RUSTSEC-2026-0717: `tao 0.35.3` (unsound; Linux/BSD-only scoped exception)
+
+* **Where.** `tao 0.35.3` is pulled in by `tauri-runtime-wry 2.11.4` in the desktop app's lockfile.
+* **The issue.** On X11, a failed `XOpenDisplay` can leave a null display pointer that the affected raw-display-handle functions dereference. The advisory marks Linux and BSD as affected; Windows is not affected.
+* **Applicability.** NDM's desktop distribution target is Windows. Android uses the separate Android JNI runtime and does not link `tao`. The Linux CI job compiles and tests the desktop backend but does not ship a Linux binary. A locally built Linux desktop app remains within the advisory's scope, so this is not described as harmless.
+* **What ends the exception.** Before publishing a Linux/BSD desktop build, upgrade the Tauri runtime stack to a release using `tao >=0.37.2` (the upstream `tauri-runtime-wry 2.12.3` line requires `tao ^0.37.0`) and rerun the Linux desktop build and tests. Re-evaluate the exception on each Tauri upgrade.
+* **Residual risk.** A Linux developer who builds and runs the desktop app with an unavailable X11 server may hit the undefined-behavior path. The exception is limited to the currently shipped Windows desktop and Android targets; it must not be carried into a Linux release.
+
 ### `unic-*` 0.9.0 (unmaintained): RUSTSEC-2025-0075, RUSTSEC-2025-0080, RUSTSEC-2025-0081, RUSTSEC-2025-0098, RUSTSEC-2025-0100
 
 * **Where.** `urlpattern` inside `tauri` (desktop lock only; in the Windows build).

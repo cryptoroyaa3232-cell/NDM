@@ -1518,7 +1518,7 @@
     renderSettings();
     flushNow();
     state.ready = true;
-    setTimeout(() => { const sp = $("#splash"); if (sp) sp.remove(); }, 1500);
+    setTimeout(() => { const sp = $("#splash"); if (sp) sp.remove(); }, 1650);
     setTimeout(clipCheck, 2000);
   }
 

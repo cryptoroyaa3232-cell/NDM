@@ -35,7 +35,7 @@ jobs:
         with:
           tool: cargo-audit
       # An advisory may only be ignored if docs/DEPENDENCIES.md explains why.
-      - run: scripts/check_audit_exceptions.sh
+      - run: bash scripts/check_audit_exceptions.sh
       # Policy and exceptions: .cargo/audit.toml (a vulnerability, or an unlisted warning, fails the job).
       - name: Audit the workspace lockfile
         run: cargo audit

@@ -235,6 +235,36 @@ pub fn unique_path(dir: &Path, name: &str, taken: &[PathBuf]) -> PathBuf {
     }
 }
 
+/// Compares two paths that should identify an existing file.
+///
+/// Windows file systems are commonly case-insensitive, while PathBuf equality is
+/// lexical. Resolve the parent and compare the leaf name without ASCII case so a
+/// task already found under "a.bin" is not also reported as a second on-disk
+/// duplicate when the incoming filename is "A.BIN".
+fn same_existing_path(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+
+    #[cfg(windows)]
+    {
+        let same_leaf = left
+            .file_name()
+            .zip(right.file_name())
+            .is_some_and(|(a, b)| a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()));
+        let same_parent = left
+            .parent()
+            .zip(right.parent())
+            .and_then(|(a, b)| std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()))
+            .is_some_and(|(a, b)| a == b);
+        if same_leaf && same_parent {
+            return true;
+        }
+    }
+
+    std::fs::canonicalize(left).ok().zip(std::fs::canonicalize(right).ok()).is_some_and(|(a, b)| a == b)
+}
+
 fn cleanup_partials(dest: &Path) {
     let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("");
     for suffix in [".nova-part", ".nova-state", ".nova-state.tmp"] {
@@ -373,7 +403,7 @@ impl Manager {
         if let Some(name) = name {
             let path = dir.map_or_else(|| self.download_dir_for(&name), Path::to_path_buf).join(&name);
             let there = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && size.is_none_or(|s| s == m.len()));
-            if there && !found.iter().any(|d| d.path == path) {
+            if there && !found.iter().any(|d| same_existing_path(&d.path, &path)) {
                 found.push(Duplicate {
                     reason: DuplicateReason::OnDisk,
                     task_id: None,

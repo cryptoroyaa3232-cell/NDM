@@ -112,11 +112,24 @@ jobs:
       # Downloaded for the test only and not shipped (docs/ARMAN.md). The pin matches CORE_VERSION in the adapter,
       # which also checks the checksum of the executable itself.
       - name: Fetch the pinned core
-        shell: bash
+        shell: pwsh
         run: |
-          curl -fsSL -o arman.zip https://github.com/armanlife/arman-vpn-client/releases/download/v1.0.24/Arman-VPN-Windows-x64.zip
-          echo "480de46c7aa07eb5075235f23be8ffe5f199ee5d2c1726a6f8db50eb1e1fb890  arman.zip" | sha256sum -c -
-          unzip -q arman.zip "Arman VPN/core/arman-vpn-core.exe" -d arman
+          Invoke-WebRequest -Uri "https://github.com/armanlife/arman-vpn-client/releases/download/v1.0.24/Arman-VPN-Windows-x64.zip" -OutFile "arman.zip"
+          $expected = "480de46c7aa07eb5075235f23be8ffe5f199ee5d2c1726a6f8db50eb1e1fb890"
+          $actual = (Get-FileHash "arman.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "ArmanVPN archive checksum mismatch: $actual" }
+          Add-Type -AssemblyName System.IO.Compression
+          $archive = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $PWD "arman.zip"))
+          try {
+            $entry = $archive.Entries | Where-Object { $_.FullName -eq "Arman VPN/core/arman-vpn-core.exe" } | Select-Object -First 1
+            if ($null -eq $entry) { throw "Pinned archive does not contain Arman VPN/core/arman-vpn-core.exe" }
+            $destination = Join-Path $PWD "arman/Arman VPN/core/arman-vpn-core.exe"
+            New-Item -ItemType Directory -Force -Path (Split-Path $destination) | Out-Null
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destination, $true)
+          }
+          finally {
+            $archive.Dispose()
+          }
       - run: cargo test --locked -p nova-arman-adapter --test real_core -- --ignored
         env:
           NDM_ARMAN_CORE: ${{ github.workspace }}/arman/Arman VPN/core/arman-vpn-core.exe

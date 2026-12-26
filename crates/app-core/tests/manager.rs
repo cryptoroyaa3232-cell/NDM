@@ -111,10 +111,7 @@ async fn pause_keeps_partial_data_and_resume_finishes_the_file() {
     let (_d, srv) = serve(&[("big.bin", data.clone())], 50);
     let f = fixture(3);
     let id = f.manager.add_file(srv.url("big.bin"), "big.bin".into()).unwrap();
-    wait_for(&f, &id, |t| {
-        t.status == Status::Downloading && t.progress > 0.05 && t.progress < 0.95
-    })
-    .await;
+    wait_for(&f, &id, |t| t.status == Status::Downloading && t.progress > 0.05 && t.progress < 0.95).await;
     f.manager.pause(&id);
     let paused = wait_for(&f, &id, |t| t.status == Status::Paused).await;
     assert!(

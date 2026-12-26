@@ -16,6 +16,19 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
+#[cfg(windows)]
+fn same_path(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a.to_string_lossy().eq_ignore_ascii_case(b.to_string_lossy().as_ref()),
+    }
+}
+
+#[cfg(not(windows))]
+fn same_path(a: &Path, b: &Path) -> bool {
+    a == b
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
@@ -373,7 +386,7 @@ impl Manager {
         if let Some(name) = name {
             let path = dir.map_or_else(|| self.download_dir_for(&name), Path::to_path_buf).join(&name);
             let there = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && size.is_none_or(|s| s == m.len()));
-            if there && !found.iter().any(|d| d.path == path) {
+            if there && !found.iter().any(|d| same_path(&d.path, &path)) {
                 found.push(Duplicate {
                     reason: DuplicateReason::OnDisk,
                     task_id: None,

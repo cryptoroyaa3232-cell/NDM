@@ -7,17 +7,20 @@ on:
     branches:
       - main
       - fix/build-pipeline-release
+      - fix/pause-resume-ci-race
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
   windows:
+    # This fix branch is producing an Android APK only.
+    if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/build-pipeline-release' }}
     name: Windows .exe
     uses: ./.github/workflows/installer.yml
 

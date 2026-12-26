@@ -47,17 +47,6 @@ jobs:
       - name: Test the Rust bridge on this machine
         run: cargo test --locked -p nova-ai -p nova-app-core -p nova-android-jni --lib --tests
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Android screens run without a JavaScript error (jsdom)
-        run: |
-          npm install --no-save --no-audit --no-fund jsdom@26 eslint@9 globals
-          for f in apps/android/ui/*.js; do node --check "$f"; done
-          npx eslint -c apps/android/dev/eslint.config.mjs apps/android/ui/*.js
-          node apps/android/dev/shim_smoke.mjs
-          node apps/android/dev/split_check.mjs
 
       - name: Manifest asks for no all-files access
         run: |

@@ -29,6 +29,10 @@ object Updates {
     const val NOTIFICATION_READY = 6102
     const val NOTIFICATION_FAILED = 6103
     const val ACTION_DOWNLOAD = "app.nova.android.DOWNLOAD_UPDATE"
+    const val ACTION_AVAILABLE = "app.nova.android.UPDATE_AVAILABLE"
+    const val EXTRA_AVAILABLE_VERSION = "available_update_version_code"
+    const val EXTRA_AVAILABLE_TAG = "available_update_tag"
+    const val EXTRA_AVAILABLE_SIZE = "available_update_size"
 
     const val EXTRA_URL = "github_apk_url"
     const val EXTRA_ASSET_NAME = "github_apk_asset_name"
@@ -96,6 +100,17 @@ object Updates {
         } finally {
             connection?.disconnect()
         }
+    }
+
+    /** Sends a same-app event so an already-open Activity can show the in-app update notice immediately. */
+    internal fun broadcastAvailable(context: Context, release: GithubApkRelease) {
+        context.sendBroadcast(
+            Intent(ACTION_AVAILABLE)
+                .setPackage(context.packageName)
+                .putExtra(EXTRA_AVAILABLE_VERSION, release.versionCode)
+                .putExtra(EXTRA_AVAILABLE_TAG, release.tagName)
+                .putExtra(EXTRA_AVAILABLE_SIZE, release.sizeBytes),
+        )
     }
 
     /** Stores only a parser-validated release; a successful "no update" check is cached too. */
@@ -256,6 +271,7 @@ class UpdateCheckWorker(context: Context, params: WorkerParameters) : Worker(con
     override fun doWork(): Result = try {
         val release = Updates.fetchLatestRelease()
         Updates.rememberCheck(applicationContext, release)
+        if (release != null) Updates.broadcastAvailable(applicationContext, release)
         if (release == null) {
             Updates.cancelAvailable(applicationContext)
             Result.success()

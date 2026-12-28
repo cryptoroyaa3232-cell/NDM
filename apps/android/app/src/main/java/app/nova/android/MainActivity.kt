@@ -4,10 +4,12 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
@@ -27,6 +29,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -53,6 +56,24 @@ class MainActivity : Activity(), Bridge.Listener {
     private var started = false
     private val updateCheckInFlight = AtomicBoolean(false)
     private val updateCheckPendingManual = AtomicBoolean(false)
+    private var updateReceiverRegistered = false
+    private val updateAvailableReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != Updates.ACTION_AVAILABLE) return
+            val versionCode = intent.getLongExtra(Updates.EXTRA_AVAILABLE_VERSION, 0L)
+            val tagName = intent.getStringExtra(Updates.EXTRA_AVAILABLE_TAG) ?: return
+            val sizeBytes = intent.getLongExtra(Updates.EXTRA_AVAILABLE_SIZE, 0L)
+            if (versionCode <= BuildConfig.VERSION_CODE.toLong() || sizeBytes < 1_000_000L) return
+            val payload = JSONObject()
+                .put("status", "available")
+                .put("manual", false)
+                .put("versionCode", versionCode)
+                .put("tagName", tagName)
+                .put("sizeBytes", sizeBytes)
+                .toString()
+            js("window.__nova && window.__nova.notice('update-check', ${JSONObject.quote(payload)})")
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -125,6 +146,25 @@ class MainActivity : Activity(), Bridge.Listener {
             setSupportMultipleWindows(false)
             setGeolocationEnabled(false)
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(
+            this,
+            updateAvailableReceiver,
+            IntentFilter(Updates.ACTION_AVAILABLE),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        updateReceiverRegistered = true
+    }
+
+    override fun onStop() {
+        if (updateReceiverRegistered) {
+            unregisterReceiver(updateAvailableReceiver)
+            updateReceiverRegistered = false
+        }
+        super.onStop()
     }
 
     override fun onResume() {

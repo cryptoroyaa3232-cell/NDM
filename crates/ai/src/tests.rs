@@ -246,7 +246,7 @@ async fn chat_sends_only_a_redacted_list_and_drops_actions_it_should_not_run() {
         .await
         .unwrap();
     assert_eq!(r.reply, "Resume it.");
-    assert_eq!(r.suggestions, ["How can I retry this file?", "Should I lower connections?"]);
+    assert_eq!(r.suggestions, ["How can I retry this file?", "Should I lower connections?", "A question that must be omitted"]);
     let kinds: Vec<_> = r.actions.iter().map(|a| (a.kind.as_str(), a.id.as_deref(), a.value)).collect();
     assert_eq!(
         kinds,

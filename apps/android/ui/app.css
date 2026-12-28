@@ -272,38 +272,6 @@ textarea { inline-size: 100%; block-size: auto; padding: 12px 14px; resize: none
 .nav .it[aria-selected="true"]::after { animation: navbar .3s cubic-bezier(.2, .9, .3, 1); }
 @keyframes navbar { from { transform: scaleX(.2); opacity: 0; } to { transform: none; opacity: 1; } }
 
-<<<<<<< HEAD
-/* ---------------- brand mark and launch animation ---------------- */
-.bm-a { stop-color: #00A86B; } .bm-b { stop-color: #00C982; } .bm-c { stop-color: #008F67; }
-.bm-d { stop-color: #00B978; } .bm-e { stop-color: #008F68; }
-.bm-f { stop-color: #00C982; } .bm-g { stop-color: #00B977; } .bm-h { stop-color: #008F65; }
-:root[data-theme="dark"] .bm-a { stop-color: #00F0A0; } :root[data-theme="dark"] .bm-b { stop-color: #00D889; } :root[data-theme="dark"] .bm-c { stop-color: #00A978; }
-:root[data-theme="dark"] .bm-d { stop-color: #32FFB2; } :root[data-theme="dark"] .bm-e { stop-color: #00C987; }
-:root[data-theme="dark"] .bm-f { stop-color: #34FFB2; } :root[data-theme="dark"] .bm-g { stop-color: #00E69A; } :root[data-theme="dark"] .bm-h { stop-color: #00B77C; }
-.splash { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 42%, rgb(0 201 130 / .16), transparent 55%), var(--bg); animation: spOut .45s 2.1s cubic-bezier(.6, 0, .8, .4) forwards; }
-.sp-stage { position: relative; inline-size: 176px; block-size: 176px; }
-.sp-mark { inline-size: 100%; block-size: 100%; overflow: visible; filter: drop-shadow(0 12px 26px rgb(0 143 103 / .35)); }
-.sp-wipe { stroke-dasharray: 100 100; stroke-dashoffset: 100; animation: spWipe .85s .2s cubic-bezier(.55, 0, .2, 1) forwards; }
-.sp-trail { opacity: 0; animation: spTrail .55s .5s cubic-bezier(.15, .9, .25, 1) forwards; }
-.sp-trail.t2 { animation-delay: .62s; }
-.sp-arrow { opacity: 0; animation: spArrow .7s .72s cubic-bezier(.3, 1.55, .45, 1) forwards; }
-.sp-glint { stroke-dasharray: 100 100; stroke-dashoffset: 100; opacity: .75; animation: spWipe .35s 1.35s ease-out forwards; }
-.sp-ring { position: absolute; inset: 8px; border-radius: 50%; border: 2px solid rgb(0 201 130 / .55); opacity: 0; animation: spRing .9s 1.2s ease-out forwards; }
-.sp-ring.r2 { animation-delay: 1.38s; }
-.sp-name { display: flex; margin-block-start: 18px; font-size: 34px; font-weight: 800; letter-spacing: 6px; }
-.sp-name i { font-style: normal; opacity: 0; animation: spUp .5s calc(.95s + var(--n) * .09s) cubic-bezier(.2, 1.3, .4, 1) forwards; }
-.sp-sub { color: var(--ink-3); font-size: 13px; letter-spacing: 1px; opacity: 0; animation: spUp .5s 1.3s ease-out forwards; }
-.sp-bar { inline-size: 120px; block-size: 3px; margin-block-start: 22px; border-radius: 3px; overflow: hidden; background: rgb(127 127 127 / .2); direction: ltr; }
-.sp-bar i { display: block; block-size: 100%; background: linear-gradient(90deg, #008F67, #32FFB2); transform-origin: left; transform: scaleX(0); animation: spFill 1.7s .3s cubic-bezier(.4, 0, .2, 1) forwards; }
-@keyframes spWipe { to { stroke-dashoffset: 0; } }
-@keyframes spTrail { from { opacity: 0; transform: translateX(-190px); } to { opacity: 1; transform: none; } }
-@keyframes spArrow { from { opacity: 0; transform: translate(60px, -230px); } to { opacity: 1; transform: none; } }
-@keyframes spRing { from { opacity: .9; transform: scale(.65); } to { opacity: 0; transform: scale(1.5); } }
-@keyframes spUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
-@keyframes spFill { to { transform: scaleX(1); } }
-@keyframes spOut { to { opacity: 0; visibility: hidden; transform: scale(1.08); } }
-@media (prefers-reduced-motion: reduce) { .splash { display: none; } }
-=======
 /* ---------- NDM brand and launch ---------- */
 :root[data-theme="dark"] .mark-light { display: none !important; }
 :root:not([data-theme="dark"]) .mark-dark { display: none !important; }
@@ -337,7 +305,6 @@ textarea { inline-size: 100%; block-size: auto; padding: 12px 14px; resize: none
 @keyframes orbitSpin { to { rotate: 360deg; } }
 @keyframes progressRun { to { transform: scaleX(1); } }
 @keyframes splashOut { to { opacity: 0; visibility: hidden; transform: scale(1.025); } }
->>>>>>> 172c419a325f74a7cea1e88bde0e98ad16220e13
 :root[data-anim="0"] .splash { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .splash { animation: none; }

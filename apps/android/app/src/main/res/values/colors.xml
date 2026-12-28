@@ -3,6 +3,7 @@
     <color name="window_bg">#FFF4F5FA</color>
     <color name="launcher_bg">#FFFFFFFF</color>
     <color name="launcher_bg">#FFFFFFFF</color>
+    <color name="launcher_bg">#FFFFFFFF</color>
     <color name="brand_green">#FF00D889</color>
     <color name="brand_mint">#FF32FFB2</color>
 </resources>

@@ -575,9 +575,15 @@
   function openDetails(task) {
     state.detailsId = task.id;
     const again = canRedownload(task) ? btn("det-again", "ghost", t("a_redownload"), "retry") : "";
-    const rec = openSheet(`<div id="det">${detailsHtml(task)}</div><div class="s-actions">${again}${btn("det-copy", "ghost", t("copy_link"), "copy")}${btn("det-close", "primary", t("close"))}</div>`, { onClose: () => { state.detailsId = null; } });
+    const multi = multiCfg().on && task.job && task.job.type === "file"
+      ? `<div id="det-multi"><div class="sc-line"><b>${esc(t("multi_this"))}</b><button type="button" class="sw" id="det-multi-sw" role="switch" aria-checked="false"><span class="switch"><i></i></span></button></div><div id="det-multi-body"></div></div>` : "";
+    const rec = openSheet(`<div id="det">${detailsHtml(task)}</div>${multi}<div class="s-actions">${again}${btn("det-copy", "ghost", t("copy_link"), "copy")}${btn("det-close", "primary", t("close"))}</div>`, { onClose: () => { state.detailsId = null; } });
     $("#det-copy", rec.body).onclick = () => { phone.copy(task.source_url); toast(t("link_copied")); };
     $("#det-close", rec.body).onclick = () => rec.close();
+    if (multi) {
+      $("#det-multi-sw", rec.body).onclick = (e) => setTaskMulti(task.id, e.currentTarget.getAttribute("aria-checked") !== "true");
+      startMultiPolling();
+    }
     if (again) $("#det-again", rec.body).onclick = () => { rec.close(); redownload(task); };
   }
   function refreshDetails() {
@@ -660,7 +666,8 @@
   }
 
   async function addOne(url, name, folder = "") {
-    const id = await invoke("add_file", { url, name: name || nameFromUrl(url) });
+    const choice = typeof state.addMulti === "boolean" ? { multi: state.addMulti } : {};
+    const id = await invoke("add_file", { url, name: name || nameFromUrl(url), ...choice });
     if (folder) phone.setTaskFolder(id, `${saveBase()}/${folder}`);   // a folder chosen for this download only
     return id;
   }
@@ -789,6 +796,7 @@
       <p class="s-sub">${esc(t("add_sub"))}</p>
       <div class="field"><input id="add-url" type="url" dir="ltr" inputmode="url" placeholder="https://" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(prefill)}"><button id="add-paste" class="round sm" type="button" aria-label="${esc(t("paste"))}">${icon("paste")}</button></div>
       <button type="button" class="folder-row" id="add-folder">${icon("folder")}<span class="fl-l">${esc(t("save_to"))}</span><b dir="ltr" id="add-folder-v">${esc(folderLabel(""))}</b>${icon("back", "chev")}</button>
+      ${multiCfg().on ? `<div class="sc-line"><b>${esc(t("multi_this"))}</b><button type="button" class="sw" id="add-multi" role="switch" aria-checked="${!!multiCfg().all}"><span class="switch"><i></i></span></button></div>` : ""}
       <div id="add-sig" class="chips" hidden></div>
       ${aiConnected() ? btn("add-ai", "ghost", t("ai_analyze"), "sparkle") : ""}
       <div id="add-aibox" class="ai-card" hidden></div>
@@ -835,6 +843,8 @@
         <p class="note dim">${esc(t("ai_no_guarantee"))}</p>${btn("ai-use", "primary", t("ai_use_suggestion"), "check")}`;
       $("#ai-use", box).onclick = () => { pickName = d.suggested_name; folder = d.folder; $("#add-folder-v", rec.body).textContent = folderLabel(folder); toast(t("ai_done")); };
     };
+    const multiSw = $("#add-multi", rec.body);
+    if (multiSw) multiSw.onclick = () => multiSw.setAttribute("aria-checked", String(multiSw.getAttribute("aria-checked") !== "true"));
     $("#add-folder", rec.body).onclick = () => openFolderPicker(folder, (f) => { folder = f; $("#add-folder-v", rec.body).textContent = folderLabel(f); });
     $("#add-paste", rec.body).onclick = () => { const c = (phone.clipboard() || "").trim(); if (c) input.value = c; input.focus(); };
     $("#add-cancel", rec.body).onclick = () => rec.close();
@@ -843,7 +853,9 @@
     const submit = async (url) => {
       ok.disabled = true;
       say(t("analyzing"), "busy");
+      state.addMulti = multiSw ? multiSw.getAttribute("aria-checked") === "true" : null;
       const r = await addLink(url, folder, pickName);
+      state.addMulti = null;
       ok.disabled = false;
       if (r.ok) { rec.close(true); toast(t("added", { n: r.name })); goTab("queue"); maybeAskNotifications(); return; }
       if (r.handled) { rec.close(true); if (r.handled === "resume") goTab("queue"); return; }
@@ -992,10 +1004,18 @@
 
   /* ---------------- settings: only what works on a phone ---------------- */
 
-  const connChoices = [1, 2, 4, 8, 16].map((n) => [n, num(n, 0)]);
-  const parallelChoices = [1, 2, 3, 4, 6, 8].map((n) => [n, num(n, 0)]);
+  const connChoices = [1, 2, 4, 8, 12, 16, 24, 32].map((n) => [n, num(n, 0)]);
+  const parallelChoices = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16].map((n) => [n, num(n, 0)]);
   const limitChoices = () => [[0, t("limit_off")], ...[256, 512, 1024, 2048, 5120, 10240].map((k) => [k, `${fmtBytes(k * 1024)}${isFa() ? "/ث" : "/s"}`])];
-  const retryChoices = [1, 2, 3, 5, 8].map((n) => [n, num(n, 0)]);
+  const retryChoices = [1, 3, 5, 6, 10, 20, 30].map((n) => [n, num(n, 0)]);
+  const chunkChoices = () => [[0, t("chunk_auto")], ...[256, 512, 1024, 2048, 4096, 8192, 16384].map((k) => [k, fmtBytes(k * 1024)])];
+  /** One-tap speed profiles; "custom" is whatever matches none of them. */
+  const PROFILES = {
+    eco: { connections: 4, max_concurrent: 2, dynamic_split: true, chunk_kb: 0 },
+    balanced: { connections: 8, max_concurrent: 3, dynamic_split: true, chunk_kb: 0 },
+    turbo: { connections: 32, max_concurrent: 3, dynamic_split: true, chunk_kb: 0, speed_limit_kbps: 0 },
+  };
+  const profileNow = () => Object.keys(PROFILES).find((p) => Object.entries(PROFILES[p]).every(([k, v]) => state.settings[k] === v)) || "custom";
   const secChoices = (list) => list.map((n) => [n, `${num(n, 0)} ${t("seconds")}`]);
 
   const SET_PAGES = {
@@ -1011,11 +1031,16 @@
     },
     downloads: {
       icon: "bolt", rows: () => [
+        { key: "profile", label: "set_profile", desc: "set_profile_d", type: "choice", options: [...Object.keys(PROFILES).map((p) => [p, t("profile_" + p)]), ["custom", t("profile_custom")]], get: () => profileNow(), set: (v) => (PROFILES[v] ? saveSettings(PROFILES[v]) : null) },
         { key: "connections", label: "set_connections", desc: "set_connections_d", type: "choice", options: connChoices, get: () => state.settings.connections, set: (v) => saveSettings({ connections: v }) },
         { key: "max_concurrent", label: "set_parallel", type: "choice", options: parallelChoices, get: () => state.settings.max_concurrent, set: (v) => saveSettings({ max_concurrent: v }) },
+        { key: "dynamic_split", label: "set_split", desc: "set_split_d", type: "toggle", get: () => state.settings.dynamic_split !== false, set: (v) => saveSettings({ dynamic_split: v }) },
+        { key: "chunk_kb", label: "set_chunk", desc: "set_chunk_d", type: "choice", options: chunkChoices(), get: () => state.settings.chunk_kb || 0, set: (v) => saveSettings({ chunk_kb: v }) },
         { key: "speed_limit_kbps", label: "set_limit", type: "choice", options: limitChoices(), get: () => state.settings.speed_limit_kbps, set: (v) => saveSettings({ speed_limit_kbps: v }) },
-        { key: "wifi", label: "set_wifi", desc: "set_wifi_d", type: "toggle", get: () => uiPref("android_wifi_only", false), set: async (v) => { if (await setUiPref("android_wifi_only", v)) phone.setWifiOnly(v); } },
+        { key: "limit_custom", label: "set_limit_custom", type: "text", ph: "1500", get: () => (state.settings.speed_limit_kbps ? String(state.settings.speed_limit_kbps) : ""), set: (v) => saveSettings({ speed_limit_kbps: Math.min(10_000_000, Math.max(0, parseInt(v, 10) || 0)) }) },
         { key: "max_retries", label: "set_retries", type: "choice", options: retryChoices, get: () => state.settings.max_retries, set: (v) => saveSettings({ max_retries: v }) },
+        { key: "awake", label: "set_awake", desc: "set_awake_d", type: "toggle", get: () => uiPref("android_keep_awake", true), set: async (v) => { if (await setUiPref("android_keep_awake", v)) phone.setKeepAwake(v); } },
+        { key: "wifi", label: "set_wifi", desc: "set_wifi_d", type: "toggle", get: () => uiPref("android_wifi_only", false), set: async (v) => { if (await setUiPref("android_wifi_only", v)) phone.setWifiOnly(v); } },
       ],
     },
     network: {
@@ -1026,6 +1051,7 @@
         { key: "user_agent", label: "set_ua", desc: "set_ua_d", type: "text", ph: "Mozilla/5.0 …", get: () => state.settings.user_agent || "", set: (v) => saveSettings({ user_agent: v.trim() }) },
       ],
     },
+    multi: { icon: "net", rows: () => multiRows(), extra: () => multiExtra() },
     ai: { icon: "sparkle", custom: () => aiPage(), rows: () => aiRows() },
     sched: { icon: "clock", custom: () => schedPage() },
     storage: {
@@ -1042,9 +1068,116 @@
     about: { icon: "info", custom: () => aboutPage() },
   };
   const SET_MENU = [
-    ["general", "set_general", "set_general_d"], ["downloads", "set_downloads", "set_downloads_d"], ["ai", "set_ai", "set_ai_d"], ["sched", "set_sched", "set_sched_d"], ["network", "set_network", "set_network_d"],
+    ["general", "set_general", "set_general_d"], ["downloads", "set_downloads", "set_downloads_d"], ["multi", "set_multi", "set_multi_d"], ["ai", "set_ai", "set_ai_d"], ["sched", "set_sched", "set_sched_d"], ["network", "set_network", "set_network_d"],
     ["storage", "set_storage", "set_storage_d"], ["notifications", "set_notifications", "set_notifications_d"], ["about", "set_about", "set_about_d"],
   ];
+
+  /* ---- several networks for one file (optional, off by default) ---- */
+  const NETS = ["wifi", "mobile", "ethernet"];
+  const multiCfg = () => ({ on: false, all: false, allow: ["wifi", "ethernet", "mobile"], mobile: false, priority: {}, connections: 16, capMb: 1024, auto: true, ...(uiPref("android_multi", {}) || {}) });
+  async function setMultiCfg(patch) {
+    const next = { ...multiCfg(), ...patch };
+    if (await setUiPref("android_multi", next)) phone.setMulti(next);
+  }
+  const netName = (id) => t("net_" + id);
+  const perSec = (bytes) => `${fmtBytes(bytes)}${isFa() ? "/ث" : "/s"}`;
+  function multiRows() {
+    const c = multiCfg();
+    const rows = [{ key: "multi_on", label: "multi_on", desc: "multi_on_d", type: "toggle", get: () => multiCfg().on, set: (v) => setMultiCfg({ on: v }) }];
+    if (!c.on) return rows;
+    const toggle = (key, label, desc, get, set) => ({ key, label, desc, type: "toggle", get, set });
+    const allow = (id) => toggle("allow_" + id, "net_" + id, "", () => multiCfg().allow.includes(id), (v) => setMultiCfg({ allow: v ? [...new Set([...multiCfg().allow, id])] : multiCfg().allow.filter((x) => x !== id) }));
+    rows.push(
+      toggle("multi_all", "multi_all", "multi_all_d", () => multiCfg().all, (v) => setMultiCfg({ all: v })),
+      allow("wifi"), allow("ethernet"),
+      toggle("multi_mobile", "multi_mobile", "multi_mobile_d", () => multiCfg().mobile, (v) => setMultiCfg({ mobile: v, ...(v ? { allow: [...new Set([...multiCfg().allow, "mobile"])] } : {}) })),
+    );
+    if (c.mobile) rows.push({ key: "multi_cap", label: "multi_cap", desc: "multi_cap_d", type: "choice", options: [[100, 100], [500, 500], [1024, 1024], [5120, 5120], [10240, 10240], [0, 0]].map(([v]) => [v, v ? fmtBytes(v * 1048576) : t("unlimited_data")]), get: () => multiCfg().capMb, set: (v) => setMultiCfg({ capMb: v }) });
+    for (const id of NETS) {
+      if (id === "mobile" ? !c.mobile : !c.allow.includes(id)) continue;
+      rows.push({ key: "prio_" + id, label: "prio_" + id, type: "choice", options: [[1, t("prio_low")], [2, t("prio_normal")], [3, t("prio_high")]], get: () => (multiCfg().priority || {})[id] || 2, set: (v) => setMultiCfg({ priority: { ...multiCfg().priority, [id]: v } }) });
+    }
+    rows.push(
+      { key: "multi_conn", label: "multi_conn", type: "choice", options: [2, 4, 8, 16, 32].map((n) => [n, num(n, 0)]), get: () => multiCfg().connections, set: (v) => setMultiCfg({ connections: v }) },
+      toggle("multi_auto", "multi_auto", "multi_auto_d", () => multiCfg().auto, (v) => setMultiCfg({ auto: v })),
+    );
+    return rows;
+  }
+  function multiExtra() {
+    const notes = [state.settings.proxy ? t("multi_proxy") : "", t("multi_note")].filter(Boolean);
+    return `${multiCfg().on ? `<div id="mn-dash" class="mn-dash"></div>` : ""}${notes.map((n) => `<p class="note dim">${esc(n)}</p>`).join("")}`;
+  }
+
+  /** One download's routes: speed, volume and state of each, and which network delivered which part. */
+  function routesHtml(task, st) {
+    const routes = (st && st.routes) || [];
+    if (!routes.length) return `<p class="note dim">${esc(t("multi_waiting"))}</p>`;
+    const speed = routes.reduce((a, r) => a + (r.speed || 0), 0);
+    const conns = routes.reduce((a, r) => a + (r.connections || 0), 0);
+    const left = task.total && speed ? Math.round((task.total - task.downloaded) / speed) : 0;
+    const eta = left ? `${num(Math.floor(left / 60), 0)}:${String(left % 60).padStart(2, "0")}` : "—";
+    const head = task.status === "downloading"
+      ? `<div class="mn-total"><b>${esc(perSec(speed))}</b><span>${esc(num(Math.round((task.progress || 0) * 100), 0))}%</span><span>${esc(t("multi_eta"))} <i dir="ltr">${esc(eta)}</i></span><span>${esc(t("multi_conns", { n: num(conns, 0) }))}</span></div>` : "";
+    const list = routes.map((r) => `<div class="mn-route n-${esc(r.id)}"><i class="mn-dot"></i><div class="r-main"><b>${esc(netName(r.id))}</b>
+      <span>${esc(t("rs_" + (r.state || "idle")))}${r.latency_ms != null ? ` · ${esc(num(r.latency_ms, 0))} ${esc(t("u_ms"))}` : ""}${r.connections ? ` · ${esc(t("multi_conns", { n: num(r.connections, 0) }))}` : ""}</span>
+      ${r.error && r.state !== "active" ? `<span class="bad" dir="auto">${esc(String(r.error).slice(0, 120))}</span>` : ""}</div>
+      <div class="mn-fig"><b>${r.speed ? esc(perSec(r.speed)) : "—"}</b><span>${esc(fmtBytes(r.bytes || 0))}</span></div></div>`).join("");
+    const cells = (st.cells || []).map((c) => { const r = routes[c.route - 1]; return `<i class="${r ? "n-" + esc(r.id) : "n-old"}" style="opacity:${c.percent ? 0.35 + 0.65 * c.percent / 100 : 0.08}"></i>`; }).join("");
+    const sha = st.sha256 ? `<p class="note dim">SHA-256</p><p class="mn-sha" dir="ltr">${esc(st.sha256)}</p>` : "";
+    return `${head}${list}${cells ? `<div class="mn-cells" dir="ltr">${cells}</div>` : ""}${sha}`;
+  }
+  const statusOfTask = (id) => invoke("multi_status", { id }).catch(() => null);
+  let multiTimer = 0, multiBusy = false;
+  async function pollMulti() {
+    const dash = $("#mn-dash"), det = $("#det-multi");
+    const shownDash = dash && state.tab === "settings";
+    if (!shownDash && !det) { clearInterval(multiTimer); multiTimer = 0; phone.watchNetworks(false); return; }
+    if (multiBusy) return;
+    multiBusy = true;
+    try {
+      if (det) {
+        const task = state.tasks.get(state.detailsId);
+        const st = task && (await statusOfTask(task.id));
+        if (st && det.isConnected) {
+          $("#det-multi-sw").setAttribute("aria-checked", String(!!st.on));
+          $("#det-multi-body", det).innerHTML = st.on || (st.routes || []).length ? routesHtml(task, st) : "";
+        }
+      }
+      if (shownDash) {
+        const info = phone.multiInfo() || {};
+        const nets = (info.networks || []).map((n) => `<i class="n-${esc(n)}">${esc(netName(n))}</i>`).join("") || `<i>${esc(t("multi_none"))}</i>`;
+        const running = [...state.tasks.values()].filter((x) => x.status === "downloading" && x.job && x.job.type === "file").slice(0, 5);
+        const blocks = [];
+        for (const task of running) {
+          const st = await statusOfTask(task.id);
+          if (st && st.on) blocks.push(`<div class="mn-task"><h4 dir="auto">${esc(task.title)}</h4>${routesHtml(task, st)}</div>`);
+        }
+        if (dash.isConnected) dash.innerHTML = `<div class="mn-nets"><span>${esc(t("multi_networks"))}</span>${nets}</div>
+          ${info.vpn ? `<p class="note">${esc(t("multi_vpn"))}</p>` : ""}
+          ${info.locked ? `<div class="sc-warn"><span>${esc(t("multi_locked"))}</span><button type="button" class="btn sm" id="mn-unlock">${esc(t("multi_unlock"))}</button></div>` : ""}
+          ${multiCfg().mobile ? `<p class="note dim">${esc(t("multi_month", { n: fmtBytes(info.monthMobile || 0) }))}</p>` : ""}
+          ${blocks.join("") || `<p class="note dim">${esc(t("multi_idle"))}</p>`}`;
+      }
+    } finally { multiBusy = false; }
+  }
+  function startMultiPolling() {
+    phone.watchNetworks(true);
+    if (!multiTimer) multiTimer = setInterval(pollMulti, 1000);
+    pollMulti();
+  }
+  /** The choice takes effect when the download starts: a running one is restarted (nothing is lost). */
+  async function setTaskMulti(id, on) {
+    try {
+      await invoke("set_task_multi", { id, on });
+      const task = state.tasks.get(id);
+      if (task && task.status === "downloading") {
+        await invoke("pause_task", { id });
+        for (let i = 0; i < 40 && state.tasks.get(id)?.status !== "paused"; i++) await new Promise((r) => setTimeout(r, 100));
+        await invoke("resume_task", { id });
+      }
+    } catch (e) { toast(errText(e), true); }
+    pollMulti();
+  }
 
   /* ---- schedules: start/stop times, days, speed limit and what happens at the end---- */
   const DAYS = [6, 0, 1, 2, 3, 4, 5];   // Saturday first
@@ -1053,45 +1186,121 @@
   async function saveSchedules(list) {
     if (await setUiPref("android_schedules", list)) phone.setSchedule(list);
   }
-  const schedSummary = (sc) => {
+  const minutesOf = (hhmm) => { const [h, m] = String(hhmm || "0:0").split(":").map(Number); return (h || 0) * 60 + (m || 0); };
+  const everyDay = (sc) => !(sc.days || []).length || sc.days.length === 7;
+  /** When this schedule starts next (mirrors Scheduler.kt), or null. */
+  function nextStart(sc, now = new Date()) {
+    if (!sc.on) return null;
+    const at = minutesOf(sc.start);
+    if (sc.mode === "once") {
+      const [y, m, d] = String(sc.date || "").split("-").map(Number);
+      const when = new Date(y, m - 1, d, Math.floor(at / 60), at % 60);
+      return y && when > now ? when : null;
+    }
+    for (let i = 0; i <= 7; i++) {
+      const when = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, Math.floor(at / 60), at % 60);
+      if (when > now && (everyDay(sc) || sc.days.includes(when.getDay()))) return when;
+    }
+    return null;
+  }
+  function untilText(when) {
+    if (!when) return t("sched_inactive");
+    const mins = Math.max(1, Math.round((when - Date.now()) / 60000));
+    const [d, h, m] = [Math.floor(mins / 1440), Math.floor((mins % 1440) / 60), mins % 60];
+    const parts = [d && t("u_days", { n: num(d, 0) }), h && t("u_hours", { n: num(h, 0) }), !d && m && t("u_mins", { n: num(m, 0) })].filter(Boolean);
+    return t("sched_in", { t: parts.join(isFa() ? " و " : " ") });
+  }
+  const rate = (kb) => `${fmtBytes(kb * 1024)}${isFa() ? "/ث" : "/s"}`;
+  const schedDays = (sc) => {
+    if (sc.mode === "once") return sc.date || "";
+    if (everyDay(sc)) return t("sched_every_day");
     const names = dayNames();
-    const days = (sc.days || []).length === 7 || !(sc.days || []).length ? t("sched_every_day") : DAYS.filter((d) => sc.days.includes(d)).map((d) => names[DAYS.indexOf(d)]).join(" ");
-    return [sc.on ? `${t("sched_start_at")} ${sc.start}` : "", sc.on && sc.stopOn ? `${t("sched_stop_at")} ${sc.stop}` : "", days, sc.limit ? `${fmtBytes(sc.limit * 1024)}${isFa() ? "/ث" : "/s"}` : ""].filter(Boolean).join(" · ");
+    return DAYS.filter((d) => sc.days.includes(d)).map((d) => names[DAYS.indexOf(d)]).join(" ");
   };
+  const schedChips = (sc) => [
+    schedDays(sc),
+    (sc.tasks || []).length ? t("sched_n_tasks", { n: num(sc.tasks.length, 0) }) : t("sched_all_tasks"),
+    sc.limit ? rate(sc.limit) : "", sc.connections ? t("sched_conn_chip", { n: num(sc.connections, 0) }) : "",
+    sc.wifi ? "Wi‑Fi" : "", sc.after === "exit" ? t("after_exit") : "",
+  ].filter(Boolean);
   function schedPage() {
     const list = schedules();
-    return `${list.length ? list.map((sc) => `<button type="button" class="row" data-sid="${esc(sc.id)}"><div class="r-main"><b>${esc(sc.name || t("sched_default"))}</b><span>${esc(schedSummary(sc))}</span></div><span class="pill ${sc.on ? "ok" : "off"}">${esc(t(sc.on ? "notif_on" : "notif_off"))}</span></button>`).join("") : `<p class="note">${esc(t("sched_empty"))}</p>`}
-      <div class="s-actions">${btn("sched-add", "primary", t("sched_new"), "plus")}</div><p class="note dim">${esc(t("sched_note"))}</p>`;
+    const cards = list.map((sc) => `<div class="sc-card${sc.on ? "" : " off"}">
+      <button type="button" class="sc-main" data-sid="${esc(sc.id)}"><span class="sc-name">${esc(sc.name || t("sched_default"))}</span>
+        <span class="sc-time" dir="ltr">${esc(sc.start)}${sc.stopOn ? ` → ${esc(sc.stop)}` : ""}</span>
+        <span class="sc-chips">${schedChips(sc).map((c) => `<i>${esc(c)}</i>`).join("")}</span></button>
+      <div class="sc-foot"><span class="sc-next">${esc(untilText(nextStart(sc)))}</span>
+        <button type="button" class="btn sm" data-run="${esc(sc.id)}">${icon("playf")}<span>${esc(t("sched_run"))}</span></button>
+        <button type="button" class="sw" data-toggle="${esc(sc.id)}" role="switch" aria-checked="${!!sc.on}"><span class="switch"><i></i></span></button></div></div>`).join("");
+    const warn = phone.exactAlarms() ? "" : `<div class="sc-warn"><span>${esc(t("sched_exact"))}</span><button type="button" class="btn sm primary" id="sched-exact">${esc(t("sched_allow"))}</button></div>`;
+    return `${warn}${cards || `<p class="note">${esc(t("sched_empty"))}</p>`}
+      <div class="s-actions">${list.length < 8 ? `${btn("sched-night", "ghost", t("sched_night"), "moon")}${btn("sched-add", "primary", t("sched_new"), "plus")}` : ""}</div><p class="note dim">${esc(t("sched_note"))}</p>`;
   }
-  function openSchedule(existing) {
-    const sc = { id: Date.now().toString(36), name: "", on: true, start: "23:00", stopOn: false, stop: "07:00", days: [], limit: 0, after: "none", ...(existing || {}) };
+  async function toggleSchedule(id) {
+    await saveSchedules(schedules().map((x) => (x.id === id ? { ...x, on: !x.on } : x)));
+    renderSettings();
+  }
+  function openSchedule(existing, preset = {}) {
+    const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const sc = { id: Date.now().toString(36), name: "", on: true, mode: "repeat", date: today, start: "23:00", stopOn: false, stop: "07:00", days: [], tasks: [], limit: 0, parallel: 0, connections: 0, wifi: false, retry: true, after: "none", ...preset, ...(existing || {}) };
     const names = dayNames();
-    const limits = [[0, t("sched_keep")], ...[256, 512, 1024, 2048, 5120].map((k) => [k, `${fmtBytes(k * 1024)}${isFa() ? "/ث" : "/s"}`])];
+    const keepOr = (values, fmt) => [[0, t("sched_keep")], ...values.map((v) => [v, fmt(v)])];
+    const seg = (id, options, cur, cls = "wrap") => `<div class="seg ${cls}" id="${id}">${options.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${String(v) === String(cur)}">${esc(l)}</button>`).join("")}</div>`;
+    const sw = (id, label, on) => `<div class="sc-line"><b>${esc(label)}</b><button type="button" class="sw" id="${id}" role="switch" aria-checked="${!!on}"><span class="switch"><i></i></span></button></div>`;
+    const open = [...state.tasks.values()].filter((x) => x.status !== "done").slice(0, 200);
+    const chosen = new Set((sc.tasks || []).filter((id) => open.some((x) => x.id === id)));
     const rec = openSheet(`<h3 class="s-title">${icon("clock")} ${esc(t(existing ? "sched_edit" : "sched_new"))}</h3>
       <div class="field"><input id="sc-name" type="text" maxlength="40" placeholder="${esc(t("sched_default"))}" value="${esc(sc.name)}"></div>
-      <div class="sc-line"><b>${esc(t("sched_start_at"))}</b><input type="time" id="sc-start" value="${esc(sc.start)}" dir="ltr"><button type="button" class="sw" id="sc-on" role="switch" aria-checked="${sc.on}"><span class="switch"><i></i></span></button></div>
+      ${seg("sc-mode", [["repeat", t("sched_weekly")], ["once", t("sched_once")]], sc.mode, "")}
+      <div class="sc-line"><b>${esc(t("sched_start_at"))}</b><input type="time" id="sc-start" value="${esc(sc.start)}" dir="ltr"></div>
       <div class="sc-line"><b>${esc(t("sched_stop_at"))}</b><input type="time" id="sc-stop" value="${esc(sc.stop)}" dir="ltr"><button type="button" class="sw" id="sc-stopon" role="switch" aria-checked="${sc.stopOn}"><span class="switch"><i></i></span></button></div>
-      <label class="lbl">${esc(t("sched_days"))}</label>
-      <div class="seg wrap" id="sc-days">${DAYS.map((d, i) => `<button type="button" data-d="${d}" aria-pressed="${!sc.days.length || sc.days.includes(d)}">${esc(names[i])}</button>`).join("")}</div>
+      <div id="sc-once" class="sc-line"><b>${esc(t("sched_date"))}</b><input type="date" id="sc-date" value="${esc(sc.date || today)}" min="${today}" dir="ltr"></div>
+      <div id="sc-week"><label class="lbl">${esc(t("sched_days"))}</label>
+        <div class="seg wrap" id="sc-days">${DAYS.map((d, i) => `<button type="button" data-d="${d}" aria-pressed="${!(sc.days || []).length || sc.days.includes(d)}">${esc(names[i])}</button>`).join("")}</div></div>
+      <label class="lbl">${esc(t("sched_which"))}</label>
+      ${seg("sc-which", [["all", t("sched_all_tasks")], ["some", t("sched_some_tasks")]], chosen.size ? "some" : "all", "")}
+      <div id="sc-tasks" class="sc-tasks">${open.length ? open.map((x) => `<label class="chk"><input type="checkbox" value="${esc(x.id)}" ${chosen.has(x.id) ? "checked" : ""}><span dir="auto">${esc(x.title)}</span></label>`).join("") : `<p class="note">${esc(t("empty_queue"))}</p>`}</div>
       <label class="lbl">${esc(t("sched_limit"))}</label>
-      <div class="seg wrap" id="sc-limit">${limits.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${v === (sc.limit || 0)}">${esc(l)}</button>`).join("")}</div>
+      ${seg("sc-limit", keepOr([256, 512, 1024, 2048, 5120, 10240], rate), sc.limit || 0)}
+      <label class="lbl">${esc(t("set_parallel"))}</label>
+      ${seg("sc-parallel", keepOr([1, 2, 3, 5, 8], (n) => num(n, 0)), sc.parallel || 0)}
+      <label class="lbl">${esc(t("set_connections"))}</label>
+      ${seg("sc-conn", keepOr([4, 8, 16, 24, 32], (n) => num(n, 0)), sc.connections || 0)}
+      ${sw("sc-wifi", t("set_wifi"), sc.wifi)}
+      ${sw("sc-retry", t("sched_retry"), sc.retry !== false)}
       <label class="lbl">${esc(t("sched_after"))}</label>
-      <div class="seg" id="sc-after">${[["none", t("after_none")], ["exit", t("after_exit")]].map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${v === (sc.after || "none")}">${esc(l)}</button>`).join("")}</div>
+      ${seg("sc-after", [["none", t("after_none")], ["exit", t("after_exit")]], sc.after || "none", "")}
+      <p class="s-msg bad" id="sc-err" hidden></p>
       <div class="s-actions">${existing ? btn("sc-del", "danger", t("sched_delete"), "trash") : ""}${btn("sc-cancel", "ghost", t("cancel"))}${btn("sc-save", "primary", t("save"), "check")}</div>`, { cls: "tall" });
     const b = rec.body;
-    for (const id of ["sc-on", "sc-stopon"]) $("#" + id, b).onclick = (e) => e.currentTarget.setAttribute("aria-checked", String(e.currentTarget.getAttribute("aria-checked") !== "true"));
+    const isOn = (id) => $("#" + id, b).getAttribute("aria-checked") === "true";
+    const value = (id) => $(`#${id} [aria-pressed=true]`, b).dataset.v;
+    const show = () => {
+      const once = value("sc-mode") === "once";
+      $("#sc-once", b).hidden = !once; $("#sc-week", b).hidden = once;
+      $("#sc-tasks", b).hidden = value("sc-which") !== "some";
+    };
+    for (const id of ["sc-stopon", "sc-wifi", "sc-retry"]) $("#" + id, b).onclick = (e) => e.currentTarget.setAttribute("aria-checked", String(!isOn(id)));
     $("#sc-days", b).onclick = (e) => { const x = e.target.closest("button"); if (x) x.setAttribute("aria-pressed", String(x.getAttribute("aria-pressed") !== "true")); };
-    for (const id of ["sc-limit", "sc-after"]) $("#" + id, b).onclick = (e) => { const x = e.target.closest("button"); if (x) $$("button", $("#" + id, b)).forEach((y) => y.setAttribute("aria-pressed", String(y === x))); };
+    for (const id of ["sc-mode", "sc-which", "sc-limit", "sc-parallel", "sc-conn", "sc-after"]) $("#" + id, b).onclick = (e) => { const x = e.target.closest("button"); if (x) { $$("button", $("#" + id, b)).forEach((y) => y.setAttribute("aria-pressed", String(y === x))); show(); } };
+    show();
     $("#sc-cancel", b).onclick = () => rec.close();
     const del = $("#sc-del", b);
     if (del) del.onclick = async () => { rec.close(); await saveSchedules(schedules().filter((x) => x.id !== sc.id)); renderSettings(); };
     $("#sc-save", b).onclick = async () => {
       const pressed = $$("#sc-days button", b).filter((x) => x.getAttribute("aria-pressed") === "true").map((x) => Number(x.dataset.d));
+      const tasks = value("sc-which") === "some" ? $$("#sc-tasks input", b).filter((x) => x.checked).map((x) => x.value) : [];
       const next = {
-        id: sc.id, name: $("#sc-name", b).value.trim(), on: $("#sc-on", b).getAttribute("aria-checked") === "true", start: $("#sc-start", b).value || "23:00",
-        stopOn: $("#sc-stopon", b).getAttribute("aria-checked") === "true", stop: $("#sc-stop", b).value || "07:00", days: pressed.length === 7 ? [] : pressed,
-        limit: Number($("#sc-limit [aria-pressed=true]", b).dataset.v) || 0, after: $("#sc-after [aria-pressed=true]", b).dataset.v,
+        id: sc.id, name: $("#sc-name", b).value.trim(), on: existing ? sc.on : true, mode: value("sc-mode"), date: $("#sc-date", b).value,
+        start: $("#sc-start", b).value || "23:00", stopOn: isOn("sc-stopon"), stop: $("#sc-stop", b).value || "07:00",
+        days: pressed.length === 7 ? [] : pressed, tasks, limit: Number(value("sc-limit")) || 0, parallel: Number(value("sc-parallel")) || 0,
+        connections: Number(value("sc-conn")) || 0, wifi: isOn("sc-wifi"), retry: isOn("sc-retry"), after: value("sc-after"),
       };
+      const problem = next.mode === "repeat" && !pressed.length ? "sched_err_days"
+        : value("sc-which") === "some" && !tasks.length ? "sched_err_tasks"
+        : next.stopOn && next.stop === next.start ? "sched_err_stop"
+        : next.mode === "once" && !nextStart({ ...next, on: true }) ? "sched_err_past" : "";
+      if (problem) { const err = $("#sc-err", b); err.hidden = false; err.textContent = t(problem); return; }
       const list = schedules();
       rec.close();
       await saveSchedules(list.some((x) => x.id === sc.id) ? list.map((x) => (x.id === sc.id ? next : x)) : [...list, next]);
@@ -1120,7 +1329,7 @@
   }
   function aboutPage() {
     const v = phone.version();
-    return `<p class="note">${esc(t("about_text"))}</p><dl class="kv"><dt>${esc(t("about_version"))}</dt><dd class="ltr">${esc(v || "—")}</dd></dl>`;
+    return `<div class="about-mark"><svg viewBox="92 68 852 852"><use href="#i-brand"/></svg></div><p class="note">${esc(t("about_text"))}</p><dl class="kv"><dt>${esc(t("about_version"))}</dt><dd class="ltr">${esc(v || "—")}</dd></dl>`;
   }
 
   function rowHtml(r) {
@@ -1143,6 +1352,7 @@
     box.innerHTML = `<div class="sub-head"><button type="button" class="round" id="set-back" aria-label="${esc(t("back"))}">${icon("back", "flip")}</button><h2>${esc(t(label))}</h2></div>
       <div class="rows">${page.custom ? page.custom() : page.rows().map(rowHtml).join("")}${page.extra ? page.extra() : ""}</div>`;
     if (state.sub === "ai") bindAi(box);
+    if (state.sub === "multi" && multiCfg().on) startMultiPolling();
     const od = $("#open-dl", box);
     if (od) od.onclick = () => { if (!phone.openDownloads()) toast(t("open_failed"), true); };
     const pc = $("#proxy-cred-clear", box);
@@ -1155,6 +1365,13 @@
     const page = e.target.closest("[data-page]");
     if (page) { state.sub = page.dataset.page; renderSettings(); $("#pane-settings").scrollTop = 0; return; }
     if (e.target.closest("#set-back")) { state.sub = null; renderSettings(); return; }
+    const run = e.target.closest("[data-run]");
+    if (run) { toast(t(phone.runSchedule(run.dataset.run) ? "sched_started" : "err_generic")); return; }
+    const toggle = e.target.closest("[data-toggle]");
+    if (toggle) return toggleSchedule(toggle.dataset.toggle);
+    if (e.target.closest("#sched-night")) return openSchedule(null, { name: t("sched_night"), start: "02:00", stopOn: true, stop: "08:00", wifi: true, connections: 16 });
+    if (e.target.closest("#mn-unlock")) { phone.continueWithoutVpn(); return; }
+    if (e.target.closest("#sched-exact")) { phone.requestExactAlarms(); return; }
     const sid = e.target.closest("[data-sid]");
     if (sid) return openSchedule(schedules().find((x) => x.id === sid.dataset.sid));
     if (e.target.closest("#sched-add")) return openSchedule(null);
@@ -1437,7 +1654,8 @@
         key.value = "";
         toast(t("ai_connected"));
       } else {
-        msg.className = "s-msg bad"; msg.textContent = aiErr(status);   // stays visible: the page is not redrawn
+        const why = String((r.ok ? r.data.message : r.message) || "");
+        msg.className = "s-msg bad"; msg.textContent = /location is not supported/i.test(why) ? t("ai_err_region") : aiErr(status) + (why ? `\n${why.slice(0, 200)}` : "");   // stays visible: the page is not redrawn
         if (aiHasKey()) await setUiPref("android_ai_status", status);
         refresh();
         return;
@@ -1499,6 +1717,8 @@
     on("notice:notifications", () => { if (state.tab === "settings" && state.sub === "notifications") renderSettings(); });
     darkQuery.addEventListener && darkQuery.addEventListener("change", applyTheme);
     on("notice:theme", applyTheme);
+    // A schedule changed the settings from outside this screen.
+    on("notice:settings", async () => { try { state.settings = await invoke("get_settings"); renderSettings(); } catch { /* next save reads again */ } });
     window.addEventListener("focus", clipCheck);
   }
 
@@ -1510,6 +1730,8 @@
     state.published = phone.published();
     phone.setWifiOnly(uiPref("android_wifi_only", false));
     phone.setSchedule(schedules());
+    phone.setKeepAwake(uiPref("android_keep_awake", true));
+    phone.setMulti(multiCfg());
     pushSaveConfig();
     phone.setKeepOn(uiPref("android_keep_on", false));
     phone.setNotifyDone(uiPref("android_notify_done", true));
@@ -1518,7 +1740,7 @@
     renderSettings();
     flushNow();
     state.ready = true;
-    setTimeout(() => { const sp = $("#splash"); if (sp) sp.remove(); }, 1500);
+    setTimeout(() => { const sp = $("#splash"); if (sp) sp.remove(); }, 2600);
     setTimeout(clipCheck, 2000);
   }
 

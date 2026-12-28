@@ -9,6 +9,7 @@ pub mod error;
 pub mod grabs;
 pub mod hotkeys;
 pub mod manager;
+pub mod multi;
 pub mod proxy_secret;
 pub mod settings;
 pub mod tools;

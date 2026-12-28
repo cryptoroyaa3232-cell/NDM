@@ -22,6 +22,24 @@ object NetworkGuard {
     var wifiOnly = false
         private set
 
+    /** "Wi-Fi only" asked for by the schedule that is running; the user's own switch is not touched. */
+    @Volatile
+    private var scheduleWifi = false
+    private val on get() = wifiOnly || scheduleWifi
+    val restricted get() = on
+
+    @Synchronized
+    fun setScheduleWifiOnly(value: Boolean) {
+        if (!::app.isInitialized) return
+        scheduleWifi = value
+        if (value) register()
+        evaluate()
+        MultiNet.policyChanged()
+    }
+
+    @Synchronized
+    fun isHolding() = pausedByGuard.isNotEmpty()
+
     @Synchronized
     fun init(context: Context) {
         app = context.applicationContext
@@ -63,7 +81,7 @@ object NetworkGuard {
 
     /** A download that just started while the phone is on mobile data waits for Wi-Fi. */
     fun holdIfNeeded(id: String): Boolean {
-        if (!wifiOnly || !onMetered()) return false
+        if (!on || !onMetered()) return false
         synchronized(this) { pausedByGuard.add(id) }
         Bridge.call("pause_task", JSONObject().put("id", id))
         Bridge.listener?.onNotice("wifi-paused", "null")
@@ -73,7 +91,7 @@ object NetworkGuard {
     @Synchronized
     private fun evaluate() {
         if (!::app.isInitialized) return
-        if (wifiOnly && onMetered()) {
+        if (on && onMetered()) {
             val running = Tracker.idsToStop()
             if (running.isEmpty()) return
             pausedByGuard.addAll(running)

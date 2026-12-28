@@ -166,3 +166,30 @@ fn the_bridge_refuses_what_the_native_allowlist_does_not_allow() {
     let (ok, _) = wait_result(&mock, "k:proxy_credentials_restore:1");
     assert!(ok);
 }
+
+/// What the settings screen really does: it reads the settings, changes one and sends all of them back.
+/// Untouched engine defaults (`chunk_kb = 0`, "automatic") must be accepted, or nothing on the phone can be saved.
+#[test]
+fn the_page_can_save_the_settings_it_was_given() {
+    let work = tempfile::tempdir().unwrap();
+    let mock = Arc::new(Mock::default());
+    let bridge =
+        Bridge::start_with(work.path().join("data"), work.path().join("dl"), mock.clone(), DownloaderConfig::default())
+            .expect("backend starts");
+
+    bridge.invoke("1".into(), "get_settings".into(), "");
+    let (_, mut s) = wait_result(&mock, "1");
+    let map = s.as_object_mut().unwrap();
+    map.remove("effective_download_dir");
+    map.insert("download_dir".into(), serde_json::Value::Null);
+    map.insert("category_dirs".into(), serde_json::json!({}));
+    map.insert("connections".into(), serde_json::json!(32));
+    map.insert("max_concurrent".into(), serde_json::json!(5));
+    map.insert("ui".into(), serde_json::json!({ "android_schedules": [] }));
+
+    bridge.invoke("2".into(), "save_settings".into(), &serde_json::json!({ "settings": s }).to_string());
+    let (ok, saved) = wait_result(&mock, "2");
+    assert!(ok, "{saved}");
+    assert_eq!((saved["connections"].as_u64(), saved["max_concurrent"].as_u64()), (Some(32), Some(5)));
+    assert_eq!(saved["chunk_kb"].as_u64(), Some(0));
+}

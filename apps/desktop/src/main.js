@@ -243,7 +243,7 @@ async function init() {
   if (uiPref("resume")) { try { const n = await invoke("resume_interrupted"); if (n) toast(t("resumed_n", { n: num(n, 0) })); } catch { /* nothing to resume */ } }
   setInterval(sampleSpeeds, 1000);
   setInterval(schedTick, 15000);
-  setTimeout(() => $("#splash")?.remove(), 1900);
+  setTimeout(() => $("#splash")?.remove(), 2600);
   checkTools(true);
   clipCheck();
 }

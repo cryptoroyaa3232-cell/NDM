@@ -260,11 +260,14 @@ impl Core {
                     name: String,
                     #[serde(default)]
                     dir: Option<String>,
+                    #[serde(default)]
+                    multi: Option<bool>,
                 }
-                let A { url, name, dir } = args(a)?;
-                match dir.filter(|d| !d.trim().is_empty()) {
-                    Some(d) => out(self.manager.add_file_to(url, name, d.into())?),
-                    None => out(self.manager.add_file(url, name)?),
+                let A { url, name, dir, multi } = args(a)?;
+                let dir = dir.filter(|d| !d.trim().is_empty()).map(std::path::PathBuf::from);
+                match (dir, multi) {
+                    (None, None) => out(self.manager.add_file(url, name)?),
+                    (dir, multi) => out(self.manager.add_file_choice(url, name, dir, multi)?),
                 }
             }
             "add_media" => {
@@ -284,6 +287,34 @@ impl Core {
                 let ids: Result<Vec<String>, AppError> =
                     items.into_iter().map(|i| self.manager.add_media(i.source_url, i.title, i.plan)).collect();
                 out(ids?)
+            }
+            "set_routes" => {
+                #[derive(Deserialize)]
+                struct A {
+                    plan: crate::multi::Plan,
+                }
+                let A { plan } = args(a)?;
+                self.manager.set_routes(plan)?;
+                Ok(Value::Null)
+            }
+            "route_usage" => out(self.manager.route_usage()),
+            "multi_status" => {
+                #[derive(Deserialize)]
+                struct A {
+                    id: String,
+                }
+                let A { id } = args(a)?;
+                self.manager.multi_status(&id)
+            }
+            "set_task_multi" => {
+                #[derive(Deserialize)]
+                struct A {
+                    id: String,
+                    on: bool,
+                }
+                let A { id, on } = args(a)?;
+                self.manager.set_task_multi(&id, on);
+                Ok(Value::Null)
             }
             "list_tasks" => out::<Vec<Task>>(self.manager.list()),
             "pause_task" | "resume_task" | "cancel_task" => {

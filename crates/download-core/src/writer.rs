@@ -45,24 +45,40 @@ pub(crate) struct WriterSetup {
     pub url: String,
     pub source: SourceIdentity,
     pub progress: Option<ProgressFn>,
+    /// Keep a hash of every finished piece in the state file.
+    pub hash_blocks: bool,
 }
 
 /// Single owner of the output file. A range becomes "done" only after its
 /// bytes were written, and state is persisted only after `sync_data`, so the
 /// persisted ranges never claim more than the disk holds.
 pub(crate) fn run(mut rx: Receiver<Block>, setup: WriterSetup) -> Result<RangeSet, DownloadError> {
-    let WriterSetup { file, mut ranges, state_path, url, source, progress } = setup;
+    let WriterSetup { file, mut ranges, state_path, url, source, progress, hash_blocks } = setup;
+    let mut blocks = std::collections::BTreeMap::<u64, String>::new();
     let mut last_persist = Instant::now();
     let mut last_progress = Instant::now();
     let mut dirty = false;
 
-    let persist = |file: &File, ranges: &RangeSet| -> Result<(), DownloadError> {
+    let mut persist = |file: &File, ranges: &RangeSet| -> Result<(), DownloadError> {
         file.sync_data()?;
+        if hash_blocks {
+            let total = ranges.total();
+            for r in ranges.ranges() {
+                let mut i = r.start.div_ceil(state::BLOCK);
+                while i * state::BLOCK < total && ((i + 1) * state::BLOCK).min(total) <= r.end {
+                    if let std::collections::btree_map::Entry::Vacant(v) = blocks.entry(i) {
+                        v.insert(state::block_hash(file, i, total)?);
+                    }
+                    i += 1;
+                }
+            }
+        }
         let st = PersistedState {
             version: STATE_VERSION,
             url: url.clone(),
             source: source.clone(),
             ranges: ranges.ranges().to_vec(),
+            blocks: blocks.iter().map(|(i, h)| (*i, h.clone())).collect(),
         };
         state::save(&state_path, &st)?;
         Ok(())

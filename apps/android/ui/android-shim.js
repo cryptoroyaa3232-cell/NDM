@@ -14,7 +14,7 @@
 
   /** Everything the Android screens may ask the backend for. Desktop-only commands are deliberately absent. */
   const ALLOWED = new Set([
-    "list_tasks", "add_file", "find_duplicates", "pause_task", "resume_task", "cancel_task", "remove_task", "resume_interrupted",
+    "list_tasks", "multi_status", "set_task_multi", "add_file", "find_duplicates", "pause_task", "resume_task", "cancel_task", "remove_task", "resume_interrupted",
     "get_settings", "save_settings", "clear_proxy_credentials", "tools_status", "analyze_link", "cancel_analyze", "add_media",
     "grab_start", "grab_status", "grab_files", "grab_cancel", "grab_forget", "grab_queue",
     // Nova AI (optional): the key is added by the phone side, never by the page after it was saved.
@@ -73,6 +73,14 @@
     aiDeleteKey: () => safe(() => host.aiDeleteKey(), undefined),
     setKeepOn: (on) => safe(() => host.setKeepScreenOn(!!on), undefined),
     setNotifyDone: (on) => safe(() => host.setNotifyDone(!!on), undefined),
+    setMulti: (cfg) => safe(() => host.setMulti(JSON.stringify(cfg)), undefined),
+    multiInfo: () => safe(() => JSON.parse(host.multiInfo()), {}),
+    watchNetworks: (open) => safe(() => host.watchNetworks(!!open), undefined),
+    continueWithoutVpn: () => safe(() => host.continueWithoutVpn(), undefined),
+    setKeepAwake: (on) => safe(() => host.setKeepAwake(!!on), undefined),
+    runSchedule: (id) => safe(() => host.runSchedule(String(id)), false),
+    exactAlarms: () => safe(() => host.exactAlarms(), true),
+    requestExactAlarms: () => safe(() => host.requestExactAlarms(), undefined),
     published: () => { try { return JSON.parse(host.published() || "{}"); } catch { return {}; } },
     version: () => safe(() => host.version() || "", ""),
     publicFolder: () => safe(() => host.publicFolder() || "Download/Nova download manager", "Download/Nova download manager"),

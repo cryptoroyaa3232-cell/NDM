@@ -338,6 +338,7 @@ class MainActivity : Activity(), Bridge.Listener {
         @JavascriptInterface
         fun setWifiOnly(on: Boolean) {
             NetworkGuard.setWifiOnly(on)
+            thread(name = "nova-multi") { MultiNet.policyChanged() }
         }
 
         @JavascriptInterface
@@ -353,6 +354,57 @@ class MainActivity : Activity(), Bridge.Listener {
         @JavascriptInterface
         fun setKeepScreenOn(on: Boolean) {
             main.post { if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        }
+
+        /** Full speed with the screen off (wake and Wi-Fi locks while something downloads). */
+        @JavascriptInterface
+        fun setKeepAwake(on: Boolean) {
+            getSharedPreferences("nova", Context.MODE_PRIVATE).edit().putBoolean("keep_awake", on).apply()
+            main.post { DownloadService.sync(applicationContext, Tracker.snapshot()) }
+        }
+
+        /** The multi-network choices (the page keeps the master copy in its settings). */
+        @JavascriptInterface
+        fun setMulti(json: String) {
+            if (json.length <= 2048) thread(name = "nova-multi") { MultiNet.configure(json) }
+        }
+
+        /** Which networks exist now, whether a VPN is up, and this month's mobile data used by the feature. */
+        @JavascriptInterface
+        fun multiInfo(): String = MultiNet.info()
+
+        @JavascriptInterface
+        fun watchNetworks(open: Boolean) {
+            thread(name = "nova-multi") { MultiNet.watch(open) }
+        }
+
+        @JavascriptInterface
+        fun continueWithoutVpn() {
+            thread(name = "nova-multi") { MultiNet.releaseVpnLock() }
+        }
+
+        /** "Run now" on a saved schedule. */
+        @JavascriptInterface
+        fun runSchedule(id: String): Boolean {
+            if (!BridgeGuard.validId(id)) return false
+            val sc = Scheduler.find(this@MainActivity, id) ?: return false
+            Tracker.panelEnabled = true
+            thread(name = "nova-run") { Control.runSchedule(applicationContext, sc) }
+            return true
+        }
+
+        @JavascriptInterface
+        fun exactAlarms(): Boolean = Scheduler.exactAllowed(this@MainActivity)
+
+        @JavascriptInterface
+        fun requestExactAlarms() {
+            if (Build.VERSION.SDK_INT < 31) return
+            main.post {
+                try {
+                    startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+                } catch (_: Exception) {
+                }
+            }
         }
 
         /** Whether a finished download shows its own notification. */

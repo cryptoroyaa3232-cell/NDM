@@ -95,16 +95,46 @@ object Tracker {
 
     fun idsToStop() = ids { isActive(it) }
 
-    /** What to do with the engine's settings when the next `get_settings` answer arrives (used by schedules). */
-    @Volatile
-    var afterSettings: ((JSONObject) -> Unit)? = null
+    /** What schedules wait for: the engine's settings, and then the answer to saving them. */
+    private val settingsReaders = ArrayList<(JSONObject) -> Unit>()
+    private val savedWaiters = ArrayList<() -> Unit>()
+
+    fun patchSettings(change: (JSONObject) -> Unit) {
+        synchronized(this) { settingsReaders.add(change) }
+        Bridge.call("get_settings")
+    }
+
+    @Synchronized
+    fun afterSaved(then: () -> Unit) {
+        savedWaiters.add(then)
+    }
+
+    @Synchronized
+    fun statusOf(id: String): String? = status[id]
+
+    /** Brings the service and the panel up to date now. */
+    fun resync() = schedule(force = true)
 
     @Synchronized
     fun onResult(cmd: String, ok: Boolean, json: String) {
-        if (ok && cmd == "get_settings") {
-            val action = afterSettings
-            afterSettings = null
-            if (action != null) worker.execute { runCatching { action(JSONObject(json)) } }
+        if (cmd == "route_usage") {
+            if (ok) worker.execute { MultiNet.onUsage(json) }
+            return
+        }
+        if (cmd == "get_settings") {
+            val waiting = settingsReaders.toList()
+            settingsReaders.clear()
+            if (ok) worker.execute { waiting.forEach { change -> runCatching { change(JSONObject(json)) } } }
+            return
+        }
+        if (cmd == "save_settings") {
+            val waiting = savedWaiters.toList()
+            savedWaiters.clear()
+            worker.execute {
+                waiting.forEach { it() }
+                // The open screen holds a copy of the settings: it has to read them again.
+                Bridge.listener?.onNotice("settings", "null")
+            }
             return
         }
         if (!ok || cmd != "list_tasks") return
@@ -160,6 +190,7 @@ object Tracker {
             return
         }
         finishedNow?.let { t -> worker.execute { publishIfNeeded(t, notify = true) } }
+        if (changed) worker.execute { Control.onQueueChanged(app) }
         // Counts change when a download starts or ends; progress ticks only refresh the speed, at most once a second.
         schedule(force = changed)
     }

@@ -136,7 +136,7 @@ check(T.state.tab === before, 'a vertical scroll never changes the tab');
 
 // settings pages and back
 T.goTab('settings', { animate: false });
-check($$('#settings .row').length === 8, 'settings menu shows 8 groups (general, downloads, AI, scheduler, network, storage, notifications, about)');
+check($$('#settings .row').length === 9, 'settings menu shows 9 groups (general, downloads, multi-network, AI, scheduler, network, storage, notifications, about)');
 $('#settings [data-page="storage"]').click();
 check(/Download\/Nova download manager/.test($('#settings').textContent), 'storage page shows the public folder');
 check(w.__nova.back() === true && !$('#set-back'), 'back from a sub-page returns to the settings menu');
@@ -315,7 +315,7 @@ T.goTab('queue', { animate: false });
   $('#settings [data-page="storage"]').click();
   check(!!$('#set-back'), 'a sub-page is open');
   $('#nav .it[data-tab="settings"]').click(); await wait(30);
-  check(!$('#set-back') && $$('#settings .row').length === 8, 'tapping the settings icon returns to the start of settings');
+  check(!$('#set-back') && $$('#settings .row').length === 9, 'tapping the settings icon returns to the start of settings');
   // schedules (like IDM): several, with days, limit and finish action
   $('#settings [data-page="sched"]').click();
   $('#sched-add').click(); await wait(300);

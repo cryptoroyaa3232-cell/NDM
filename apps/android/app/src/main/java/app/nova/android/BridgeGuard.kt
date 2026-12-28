@@ -109,7 +109,7 @@ object BridgeGuard {
         opt("auto_install_tools", Ty.Bool), opt("ui", Ty.Obj), opt("max_retries", Ty.Num(0, 100)),
         opt("user_agent", Ty.Str(512)), opt("proxy", Ty.Str(2048)), opt("category_dirs", Ty.EmptyMap),
         opt("close_to_tray", Ty.Bool), opt("mark_of_web", Ty.Bool), opt("connect_timeout_secs", Ty.Num(1, 600)),
-        opt("read_timeout_secs", Ty.Num(1, 3600)), opt("chunk_kb", Ty.Num(1, 1_048_576)), opt("dynamic_split", Ty.Bool),
+        opt("read_timeout_secs", Ty.Num(1, 3600)), opt("chunk_kb", Ty.Num(0, 1_048_576)), opt("dynamic_split", Ty.Bool),
         opt("browser", Ty.Obj), opt("after_download_command", Ty.Empty), opt("global_hotkeys", Ty.Obj),
         opt("effective_download_dir", Ty.Str(4096)), opt("proxy_credentials", Ty.Str(16)),
     )
@@ -126,7 +126,12 @@ object BridgeGuard {
     /** The complete list. Anything not here does not exist. */
     private val COMMANDS: List<Spec> = listOf(
         page("list_tasks", Args.None),
-        page("add_file", Args.Fields(listOf(req("url", Ty.Url), req("name", Ty.Name), opt("dir", Ty.Empty)))),
+        page("add_file", Args.Fields(listOf(req("url", Ty.Url), req("name", Ty.Name), opt("dir", Ty.Empty), opt("multi", Ty.Bool)))),
+        page("multi_status", Args.Fields(ID)),
+        page("set_task_multi", Args.Fields(listOf(req("id", Ty.Id), req("on", Ty.Bool)))),
+        // Kotlin only: the page must never be able to say where connections go.
+        kotlin("set_routes", Args.Fields(listOf(req("plan", Ty.Obj)))),
+        kotlin("route_usage", Args.None),
         page("find_duplicates", Args.Fields(listOf(req("url", Ty.Url), opt("name", Ty.Name), opt("size", Ty.Num(0, Long.MAX_VALUE))))),
         page("pause_task", Args.Fields(ID)),
         page("resume_task", Args.Fields(ID)),
@@ -483,21 +488,28 @@ object BridgeGuard {
      * (see [Scheduler]). Returns the JSON to store, or null if the list is not acceptable.
      */
     fun vetSchedules(json: String): String? {
-        if (json.length > 16 * 1024 || nesting(json) > 4) return null
+        if (json.length > 64 * 1024 || nesting(json) > 4) return null
         return try {
             val arr = JSONArray(json)
             if (arr.length() > 8) return null
-            val known = setOf("id", "name", "on", "start", "stopOn", "stop", "days", "limit", "after")
+            val known = setOf("id", "name", "on", "start", "stopOn", "stop", "days", "limit", "after", "mode", "date", "tasks", "parallel", "connections", "wifi", "retry")
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: return null
                 val keys = o.keys()
                 while (keys.hasNext()) if (keys.next().toString() !in known) return null
                 if (o.has("id") && !(o.opt("id") is String && validId(o.getString("id")))) return null
                 if (o.has("name") && !(o.opt("name") is String && o.getString("name").length <= 80 && noControl(o.getString("name")))) return null
-                for (b in listOf("on", "stopOn")) if (o.has(b) && o.opt(b) !is Boolean) return null
+                for (b in listOf("on", "stopOn", "wifi", "retry")) if (o.has(b) && o.opt(b) !is Boolean) return null
                 for (t in listOf("start", "stop")) if (o.has(t) && !(o.opt(t) is String && o.getString(t).length <= 8)) return null
                 if (o.has("limit") && !((o.opt("limit") is Int || o.opt("limit") is Long) && o.getLong("limit") in 0..10_000_000)) return null
                 if (o.has("after") && o.opt("after") !in listOf("none", "exit")) return null
+                if (o.has("mode") && o.opt("mode") !in listOf("repeat", "once")) return null
+                if (o.has("date") && !(o.opt("date") is String && o.getString("date").let { it.isEmpty() || Regex("\\d{4}-\\d{2}-\\d{2}").matches(it) })) return null
+                for ((k, max) in listOf("parallel" to 16, "connections" to 32)) if (o.has(k) && !((o.opt(k) is Int || o.opt(k) is Long) && o.getLong(k) in 0..max)) return null
+                if (o.has("tasks")) {
+                    val l = o.optJSONArray("tasks") ?: return null
+                    if (l.length() > 200 || (0 until l.length()).any { l.opt(it).let { x -> !(x is String && validId(x)) } }) return null
+                }
                 if (o.has("days")) {
                     val d = o.optJSONArray("days") ?: return null
                     if (d.length() > 7 || (0 until d.length()).any { d.opt(it).let { x -> !((x is Int || x is Long) && (x as Number).toLong() in 0..6) } }) return null

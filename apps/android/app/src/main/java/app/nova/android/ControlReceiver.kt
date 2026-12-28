@@ -18,17 +18,23 @@ class ControlReceiver : BroadcastReceiver() {
                 when (action) {
                     Scheduler.ACTION_START -> {
                         val sc = Scheduler.find(app, intent.getStringExtra(Scheduler.EXTRA_ID) ?: "")
-                        Tracker.panelEnabled = true
-                        Control.startAll()
-                        sc?.optInt("limit", 0)?.takeIf { it > 0 }?.let { Control.setLimit(app, it) }
+                        if (sc != null && sc.optBoolean("on")) {
+                            Tracker.panelEnabled = true
+                            // Now, while the alarm still allows a foreground service to be started from the background.
+                            DownloadService.hold(app)
+                            Control.runSchedule(app, sc)
+                            var waited = 0
+                            while (Tracker.snapshot().active == 0 && waited < 4000) { Thread.sleep(100); waited += 100 }
+                            Tracker.resync()
+                        }
                         Scheduler.apply(app)   // next run
                     }
                     Scheduler.ACTION_STOP -> {
                         val sc = Scheduler.find(app, intent.getStringExtra(Scheduler.EXTRA_ID) ?: "")
-                        Control.stopAll()
-                        if ((sc?.optInt("limit", 0) ?: 0) > 0) Control.restoreLimit(app)
-                        Scheduler.apply(app)
+                        Control.endSchedule(app, pauseThem = true, mayExit = true)
+                        // A run that already ended by itself may still have to close the app at the stop time.
                         if (sc?.optString("after") == "exit") Control.exit(app)
+                        Scheduler.apply(app)
                     }
                     Notices.ACTION_START_ALL -> {
                         Tracker.panelEnabled = true

@@ -72,6 +72,50 @@ pub(crate) struct PersistedState {
     pub url: String,
     pub source: SourceIdentity,
     pub ranges: Vec<ByteRange>,
+    /// SHA-256 of finished pieces of [`BLOCK`] bytes, so damage on disk is noticed before resuming.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<(u64, String)>,
+}
+
+pub(crate) const BLOCK: u64 = 4 * 1024 * 1024;
+
+/// Reads block `index` of a file of `total` bytes and returns its hash.
+pub(crate) fn block_hash(file: &std::fs::File, index: u64, total: u64) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Seek, SeekFrom};
+    let (start, end) = (index * BLOCK, ((index + 1) * BLOCK).min(total));
+    let mut file = file;
+    file.seek(SeekFrom::Start(start))?;
+    let mut data = vec![0; end.saturating_sub(start) as usize];
+    file.read_exact(&mut data)?;
+    Ok(Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// `ranges` without the saved pieces whose bytes on disk are no longer what was received.
+pub(crate) fn drop_damaged(
+    temp: &Path,
+    total: u64,
+    ranges: Vec<ByteRange>,
+    blocks: &[(u64, String)],
+) -> std::io::Result<Vec<ByteRange>> {
+    let file = std::fs::File::open(temp)?;
+    let mut out = ranges;
+    for (index, hash) in blocks {
+        if index.saturating_mul(BLOCK) >= total || block_hash(&file, *index, total)? == *hash {
+            continue;
+        }
+        tracing::warn!(block = index, "a saved piece is damaged; it will be downloaded again");
+        let (start, end) = (index * BLOCK, ((index + 1) * BLOCK).min(total));
+        out = out
+            .into_iter()
+            .flat_map(|r| {
+                let before = (r.start < start).then(|| ByteRange::new(r.start, r.end.min(start)));
+                let after = (r.end > end).then(|| ByteRange::new(r.start.max(end), r.end));
+                before.into_iter().chain(after)
+            })
+            .collect();
+    }
+    Ok(out)
 }
 
 pub(crate) fn load(path: &Path) -> Option<PersistedState> {

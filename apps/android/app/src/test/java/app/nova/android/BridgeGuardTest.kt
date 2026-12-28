@@ -299,7 +299,7 @@ class BridgeGuardTest {
     fun commandListsAreWhatTheGuardSays() {
         val page = BridgeGuard.pageCommands()
         assertTrue(page.contains("add_file") && page.contains("add_media") && page.contains("tools_status") && !page.contains("proxy_credentials_restore"))
-        assertEquals(listOf("proxy_credentials_restore"), BridgeGuard.kotlinCommands())
+        assertEquals(listOf("set_routes", "route_usage", "proxy_credentials_restore"), BridgeGuard.kotlinCommands())
         assertEquals(page.size, page.toSet().size)
     }
 }

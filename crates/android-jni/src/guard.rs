@@ -131,7 +131,7 @@ const SETTINGS: &[Field] = &[
     opt("mark_of_web", Ty::Bool),
     opt("connect_timeout_secs", Ty::Int(1, 600)),
     opt("read_timeout_secs", Ty::Int(1, 3600)),
-    opt("chunk_kb", Ty::Int(1, 1_048_576)),
+    opt("chunk_kb", Ty::Int(0, 1_048_576)),
     opt("dynamic_split", Ty::Bool),
     opt("browser", Ty::Object),
     opt("after_download_command", Ty::Empty),
@@ -160,7 +160,15 @@ const AI_FIELDS: &[Field] = &[opt("api_key", Ty::Str(512))];
 /// The complete list. Anything not here does not exist.
 const COMMANDS: &[Spec] = &[
     page("list_tasks", Args::None),
-    page("add_file", Args::Fields(&[req("url", Ty::Url), req("name", Ty::Name), opt("dir", Ty::Empty)])),
+    page(
+        "add_file",
+        Args::Fields(&[req("url", Ty::Url), req("name", Ty::Name), opt("dir", Ty::Empty), opt("multi", Ty::Bool)]),
+    ),
+    page("multi_status", Args::Fields(ID)),
+    page("set_task_multi", Args::Fields(&[req("id", Ty::Id), req("on", Ty::Bool)])),
+    // Kotlin only: the page must never be able to say where connections go.
+    kotlin("set_routes", Args::Fields(&[req("plan", Ty::Object)])),
+    kotlin("route_usage", Args::None),
     page(
         "find_duplicates",
         Args::Fields(&[req("url", Ty::Url), opt("name", Ty::Name), opt("size", Ty::Int(0, i64::MAX))]),

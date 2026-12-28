@@ -6,6 +6,7 @@ mod error;
 mod filename;
 mod limiter;
 mod proxy_auth;
+mod routes;
 mod state;
 mod url_policy;
 mod writer;
@@ -18,6 +19,7 @@ pub use error::DownloadError;
 pub use filename::{sanitize_filename, suggest_filename};
 pub use limiter::RateLimiter;
 pub use proxy_auth::{ProxyAuth, ProxyAuthProvider};
+pub use routes::{Cell, MultipathOptions, Route, RouteStat, RouteTable, SessionStats, Snapshot};
 pub use tokio_util::sync::CancellationToken;
 pub use url_policy::{Lookup, ProxyDnsPolicy, is_forbidden_ip};
 

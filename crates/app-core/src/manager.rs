@@ -4,11 +4,13 @@
 //! [`EventSink`] that forwards updates to the UI.
 
 use crate::error::AppError;
+use crate::multi::Multi;
 use crate::settings::Settings;
 use crate::torrent::{self, TorrentEngine};
 use nova_download_core::{CancellationToken, DownloadError, DownloadOptions, Downloader};
 use nova_media_engine::{DownloadPlan, JobEvent, JobEventFn, JobSettings, MediaEngine, MediaError, Stage};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -74,6 +76,15 @@ pub struct Task {
     pub speed: u64,
     pub error: Option<AppError>,
     pub created_ms: u64,
+    /// The user's choice of multi-network for this download; `None` follows the general setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multi: Option<bool>,
+    /// Bytes each network delivered, when several were used.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub route_bytes: BTreeMap<String, u64>,
+    /// Hash of the finished file (multi-network downloads), to compare with the publisher's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 pub trait EventSink: Send + Sync {
@@ -135,6 +146,7 @@ struct Inner {
     counter: AtomicU64,
     cookies: Mutex<HashMap<String, String>>,
     torrents: TorrentEngine,
+    multi: Multi,
 }
 
 #[derive(Clone)]
@@ -284,6 +296,7 @@ impl Manager {
             counter: AtomicU64::new(0),
             cookies: Mutex::new(HashMap::new()),
             torrents: TorrentEngine::new(torrent_root),
+            multi: Multi::default(),
         };
         Self { inner: Arc::new(inner) }
     }
@@ -296,6 +309,15 @@ impl Manager {
             self.resume(id);
         }
         ids.len()
+    }
+
+    pub(crate) fn multi(&self) -> &Multi {
+        &self.inner.multi
+    }
+
+    /// Takes effect the next time the download starts.
+    pub fn set_task_multi(&self, id: &str, on: bool) {
+        self.update(id, true, |t| t.multi = Some(on));
     }
 
     pub fn list(&self) -> Vec<Task> {
@@ -400,7 +422,7 @@ impl Manager {
         cookie: Option<String>,
         subdir: Option<&str>,
     ) -> Result<String, AppError> {
-        self.insert_to(title, source_url, job, file_name, cookie, subdir, None)
+        self.insert_to(title, source_url, job, file_name, cookie, subdir, None, None)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -413,6 +435,7 @@ impl Manager {
         cookie: Option<String>,
         subdir: Option<&str>,
         dir_override: Option<PathBuf>,
+        multi: Option<bool>,
     ) -> Result<String, AppError> {
         let mut dir = dir_override.unwrap_or_else(|| self.download_dir_for(file_name));
         if let Some(sub) =
@@ -444,6 +467,9 @@ impl Manager {
                 speed: 0,
                 error: None,
                 created_ms: now_ms(),
+                multi,
+                route_bytes: BTreeMap::new(),
+                sha256: None,
             };
             st.tasks.push(task.clone());
             task
@@ -488,11 +514,22 @@ impl Manager {
     /// Like [`Manager::add_file`], saving into the folder `dir` chosen for this one download (an absolute path),
     /// instead of the usual folder of its category.
     pub fn add_file_to(&self, url: String, file_name: String, dir: PathBuf) -> Result<String, AppError> {
+        self.add_file_choice(url, file_name, Some(dir), None)
+    }
+
+    /// Like [`Manager::add_file`], with an optional folder and an optional multi-network choice.
+    pub fn add_file_choice(
+        &self,
+        url: String,
+        file_name: String,
+        dir: Option<PathBuf>,
+        multi: Option<bool>,
+    ) -> Result<String, AppError> {
         let parsed = url::Url::parse(&url).map_err(|_| AppError::other("invalid_url", "invalid URL"))?;
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err(AppError::other("invalid_url", "only http and https links are supported"));
         }
-        if !dir.is_absolute() {
+        if dir.as_ref().is_some_and(|d| !d.is_absolute()) {
             return Err(AppError::other("invalid_dir", "the save folder must be a full path"));
         }
         self.insert_to(
@@ -502,7 +539,8 @@ impl Manager {
             &file_name,
             None,
             None,
-            Some(dir),
+            dir,
+            multi,
         )
     }
 
@@ -748,6 +786,8 @@ impl Manager {
                 if let Some(c) = self.inner.cookies.lock().ok().and_then(|m| m.get(&id).cloned()) {
                     headers.push(("Cookie".into(), c));
                 }
+                let (multipath, stats) = self.inner.multi.options(task).unzip();
+                let task_id = task.id.clone();
                 let opts = DownloadOptions {
                     connections: settings.connections as usize,
                     chunk_size: u64::from(settings.chunk_kb) * 1024,
@@ -764,9 +804,18 @@ impl Manager {
                                 p.total.filter(|t| *t > 0).map_or(0.0, |tot| (p.downloaded as f64 / tot as f64) as f32);
                         });
                     })),
+                    multipath,
                     ..Default::default()
                 };
-                self.inner.env.downloader.download(url, &task.dest, &opts, token).await.map_err(|e| match e {
+                let result = self.inner.env.downloader.download(url, &task.dest, &opts, token).await;
+                if let Some(stats) = stats {
+                    let s = stats.snapshot();
+                    self.update(&task_id, true, |t| {
+                        t.route_bytes = s.routes.iter().map(|r| (r.id.clone(), r.bytes)).collect();
+                        t.sha256 = s.sha256.clone();
+                    });
+                }
+                result.map_err(|e| match e {
                     DownloadError::Cancelled => AppError::from(MediaError::Cancelled),
                     other => other.into(),
                 })?;

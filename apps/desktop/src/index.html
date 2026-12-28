@@ -71,16 +71,21 @@
     <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18c1.4 0 2-1 1.6-2.1-.5-1.3.4-2.4 1.7-2.4H17a4 4 0 0 0 4-4c0-5-4-9.5-9-9.5z"/><path d="M7.5 11h.01M10 7.5h.01M14.5 7.5h.01"/></symbol>
   </svg>
 
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="bm-g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="bm-a"/><stop offset="0.52" class="bm-b"/><stop offset="1" class="bm-c"/></linearGradient><linearGradient id="bm-g2" x1="0" y1="0" x2="1" y2="0"><stop offset="0" class="bm-d"/><stop offset="1" class="bm-e"/></linearGradient><linearGradient id="bm-g3" x1="0" y1="0" x2="0.9" y2="1"><stop offset="0" class="bm-f"/><stop offset="0.55" class="bm-g"/><stop offset="1" class="bm-h"/></linearGradient><symbol id="i-brand" viewBox="92 68 852 852"><path fill="url(#bm-g1)" d="M 204,333 C 298,269 404,211 511,185 C 635,156 756,207 820,288 C 872,354 869,448 833,540 C 784,665 664,757 472,832 C 620,789 721,700 773,594 C 819,501 825,391 774,329 C 719,265 623,226 527,245 C 424,264 318,305 204,333 Z"/><path fill="url(#bm-g2)" d="M 211,390 C 211,375 223,364 238,364 H 363 C 379,364 390,376 388,391 C 387,405 377,415 362,415 H 236 C 221,415 210,404 211,390 Z M 164,465 C 164,450 176,439 191,439 H 291 C 306,439 316,451 315,466 C 314,480 303,490 289,490 H 189 C 174,490 163,479 164,465 Z"/><path fill="url(#bm-g3)" d="M 458,300 C 460,282 476,270 494,273 L 555,282 C 575,285 587,301 585,321 L 565,505 L 623,513 C 646,516 654,540 636,557 L 535,654 C 520,669 499,667 485,652 L 390,546 C 372,526 385,502 410,504 L 459,509 Z"/></symbol></defs></svg>
   <div id="splash" class="splash" aria-hidden="true">
-    <div class="splash-orb o1"></div><div class="splash-orb o2"></div>
-    <svg viewBox="0 0 108 108" width="104" height="104" class="splash-logo">
-      <defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1c9a43"/><stop offset="1" stop-color="#60d676"/></linearGradient></defs>
-      <rect width="108" height="108" rx="24" fill="url(#sg)"/>
-      <path class="sp-n" d="M31,77 L31,31 L67,66 M67,31 L67,68" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
-      <path class="sp-head" d="M54.5,63 L79.5,63 L67,78 Z" fill="#fff" stroke="#fff" stroke-width="3.2" stroke-linejoin="round"/>
-    </svg>
-    <div class="splash-name">Nova download manager</div>
-    <div class="splash-sub">NDM</div>
+    <div class="sp-stage">
+      <span class="sp-ring"></span><span class="sp-ring r2"></span>
+      <svg class="sp-mark" viewBox="92 68 852 852">
+        <mask id="sp-reveal" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><circle class="sp-wipe" cx="512" cy="500" r="260" pathLength="100" fill="none" stroke="#fff" stroke-width="520" transform="rotate(-158 512 500)"/></mask>
+        <path mask="url(#sp-reveal)" fill="url(#bm-g1)" d="M 204,333 C 298,269 404,211 511,185 C 635,156 756,207 820,288 C 872,354 869,448 833,540 C 784,665 664,757 472,832 C 620,789 721,700 773,594 C 819,501 825,391 774,329 C 719,265 623,226 527,245 C 424,264 318,305 204,333 Z"/>
+        <path class="sp-trail" fill="url(#bm-g2)" d="M 211,390 C 211,375 223,364 238,364 H 363 C 379,364 390,376 388,391 C 387,405 377,415 362,415 H 236 C 221,415 210,404 211,390 Z"/>
+        <path class="sp-trail t2" fill="url(#bm-g2)" d="M 164,465 C 164,450 176,439 191,439 H 291 C 306,439 316,451 315,466 C 314,480 303,490 289,490 H 189 C 174,490 163,479 164,465 Z"/>
+        <g class="sp-arrow"><path fill="url(#bm-g3)" d="M 458,300 C 460,282 476,270 494,273 L 555,282 C 575,285 587,301 585,321 L 565,505 L 623,513 C 646,516 654,540 636,557 L 535,654 C 520,669 499,667 485,652 L 390,546 C 372,526 385,502 410,504 L 459,509 Z"/><path class="sp-glint" pathLength="100" fill="none" stroke="#e8fff6" stroke-width="9" stroke-linecap="round" d="M 477,301 C 481,294 488,291 497,293 L 548,300"/></g>
+      </svg>
+    </div>
+    <div class="sp-name" dir="ltr"><i style="--n:0">N</i><i style="--n:1">D</i><i style="--n:2">M</i></div>
+    <div class="sp-sub" dir="ltr">Nova download manager</div>
+    <div class="sp-bar"><i></i></div>
   </div>
 
   <div class="app" id="app">
@@ -90,11 +95,7 @@
     <!-- Title / brand strip -->
     <header class="brand-strip">
       <div class="brand">
-        <svg viewBox="0 0 108 108" width="26" height="26" aria-hidden="true">
-          <rect width="108" height="108" rx="24" fill="url(#g-acc)"/>
-          <path d="M31,77 L31,31 L67,66 M67,31 L67,68" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M54.5,63 L79.5,63 L67,78 Z" fill="#fff" stroke="#fff" stroke-width="3.2" stroke-linejoin="round"/>
-        </svg>
+        <svg width="28" height="28" viewBox="92 68 852 852" aria-hidden="true"><use href="#i-brand"/></svg>
         <span class="brand-name" title="Nova download manager">NDM</span>
         <span class="beta" data-i18n="beta">بتا</span>
       </div>

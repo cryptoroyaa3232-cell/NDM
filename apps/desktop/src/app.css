@@ -143,24 +143,12 @@ svg.i.big { inline-size: 40px; block-size: 40px; stroke-width: 1.6; }
 @keyframes drift3 { to { transform: translate3d(140px, 70px, 0) scale(1.35); } }
 
 /* ---------------- splash ---------------- */
-.splash {
-  position: fixed; inset: 0; z-index: 1000; display: grid; place-content: center; justify-items: center; gap: 14px;
-  background: var(--bg); overflow: hidden;
-  animation: splashOut .55s .95s cubic-bezier(.7, 0, .2, 1) forwards;
-}
-.splash-orb { position: absolute; border-radius: 50%; filter: blur(70px); }
-.splash-orb.o1 { inline-size: 420px; block-size: 420px; background: var(--orb-a); inset-block-start: -120px; inset-inline-start: -80px; animation: drift1 6s ease-in-out infinite alternate; }
-.splash-orb.o2 { inline-size: 380px; block-size: 380px; background: var(--orb-b); inset-block-end: -140px; inset-inline-end: -60px; animation: drift2 7s ease-in-out infinite alternate; }
-.splash-logo { filter: drop-shadow(0 10px 30px rgb(0 0 0 / 0.25)); animation: logoIn .7s cubic-bezier(.2, 1.4, .4, 1) both; }
 .sl-bg { fill: url(#g-acc); }
 .sl-arrow { fill: #fff; animation: arrowDrop 1.1s .25s cubic-bezier(.3, 1.2, .5, 1) both; transform-origin: 50% 40%; }
 .sl-bar { fill: #fff; opacity: .9; transform-origin: 50% 50%; animation: barGrow .6s .55s ease-out both; }
-.splash-name { font-weight: 800; font-size: 26px; letter-spacing: .5px; animation: fadeUp .6s .35s both; }
-@keyframes logoIn { from { transform: scale(.4) rotate(-12deg); opacity: 0; } }
 @keyframes arrowDrop { 0% { transform: translateY(-34px); opacity: 0; } 60% { opacity: 1; } 100% { transform: none; } }
 @keyframes barGrow { from { transform: scaleX(0); } }
 @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } }
-@keyframes splashOut { to { opacity: 0; visibility: hidden; transform: scale(1.04); } }
 
 /* ---------------- brand strip ---------------- */
 .brand-strip {
@@ -562,11 +550,6 @@ kbd.rec { border-color: var(--accent); color: var(--accent); animation: pulse2 1
 .sched-row .sr-main span { color: var(--ink-3); font-size: 12px; }
 
 /* Launch animation: the N draws itself, then the arrow head pops in. */
-.splash .sp-n { stroke-dasharray: 190; stroke-dashoffset: 190; animation: spDraw .65s .15s cubic-bezier(.4, 0, .2, 1) forwards; }
-.splash .sp-head { opacity: 0; transform-box: fill-box; transform-origin: center; animation: spHead .3s .65s cubic-bezier(.2, 1.4, .4, 1) forwards; }
-.splash-sub { margin-block-start: -6px; color: var(--ink-3); font-size: 12px; letter-spacing: 2px; animation: fadeUp .6s .5s both; }
-@keyframes spDraw { to { stroke-dashoffset: 0; } }
-@keyframes spHead { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: none; } }
 
 /* ---------- Nova AI ---------- */
 .ai-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -597,3 +580,34 @@ kbd.rec { border-color: var(--accent); color: var(--accent); animation: pulse2 1
 .msg-line { margin: 6px 0; padding: 8px 12px; border-radius: var(--radius); background: var(--surface-3); }
 .msg-line.bad { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
 .msg-line.busy { color: var(--accent); }
+
+/* ---------------- brand mark and launch animation ---------------- */
+.bm-a { stop-color: #00A86B; } .bm-b { stop-color: #00C982; } .bm-c { stop-color: #008F67; }
+.bm-d { stop-color: #00B978; } .bm-e { stop-color: #008F68; }
+.bm-f { stop-color: #00C982; } .bm-g { stop-color: #00B977; } .bm-h { stop-color: #008F65; }
+:root[data-theme="dark"] .bm-a { stop-color: #00F0A0; } :root[data-theme="dark"] .bm-b { stop-color: #00D889; } :root[data-theme="dark"] .bm-c { stop-color: #00A978; }
+:root[data-theme="dark"] .bm-d { stop-color: #32FFB2; } :root[data-theme="dark"] .bm-e { stop-color: #00C987; }
+:root[data-theme="dark"] .bm-f { stop-color: #34FFB2; } :root[data-theme="dark"] .bm-g { stop-color: #00E69A; } :root[data-theme="dark"] .bm-h { stop-color: #00B77C; }
+.splash { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 42%, rgb(0 201 130 / .16), transparent 55%), var(--bg); animation: spOut .45s 2.1s cubic-bezier(.6, 0, .8, .4) forwards; }
+.sp-stage { position: relative; inline-size: 176px; block-size: 176px; }
+.sp-mark { inline-size: 100%; block-size: 100%; overflow: visible; filter: drop-shadow(0 12px 26px rgb(0 143 103 / .35)); }
+.sp-wipe { stroke-dasharray: 100 100; stroke-dashoffset: 100; animation: spWipe .85s .2s cubic-bezier(.55, 0, .2, 1) forwards; }
+.sp-trail { opacity: 0; animation: spTrail .55s .5s cubic-bezier(.15, .9, .25, 1) forwards; }
+.sp-trail.t2 { animation-delay: .62s; }
+.sp-arrow { opacity: 0; animation: spArrow .7s .72s cubic-bezier(.3, 1.55, .45, 1) forwards; }
+.sp-glint { stroke-dasharray: 100 100; stroke-dashoffset: 100; opacity: .75; animation: spWipe .35s 1.35s ease-out forwards; }
+.sp-ring { position: absolute; inset: 8px; border-radius: 50%; border: 2px solid rgb(0 201 130 / .55); opacity: 0; animation: spRing .9s 1.2s ease-out forwards; }
+.sp-ring.r2 { animation-delay: 1.38s; }
+.sp-name { display: flex; margin-block-start: 18px; font-size: 34px; font-weight: 800; letter-spacing: 6px; }
+.sp-name i { font-style: normal; opacity: 0; animation: spUp .5s calc(.95s + var(--n) * .09s) cubic-bezier(.2, 1.3, .4, 1) forwards; }
+.sp-sub { color: var(--ink-3); font-size: 13px; letter-spacing: 1px; opacity: 0; animation: spUp .5s 1.3s ease-out forwards; }
+.sp-bar { inline-size: 120px; block-size: 3px; margin-block-start: 22px; border-radius: 3px; overflow: hidden; background: rgb(127 127 127 / .2); direction: ltr; }
+.sp-bar i { display: block; block-size: 100%; background: linear-gradient(90deg, #008F67, #32FFB2); transform-origin: left; transform: scaleX(0); animation: spFill 1.7s .3s cubic-bezier(.4, 0, .2, 1) forwards; }
+@keyframes spWipe { to { stroke-dashoffset: 0; } }
+@keyframes spTrail { from { opacity: 0; transform: translateX(-190px); } to { opacity: 1; transform: none; } }
+@keyframes spArrow { from { opacity: 0; transform: translate(60px, -230px); } to { opacity: 1; transform: none; } }
+@keyframes spRing { from { opacity: .9; transform: scale(.65); } to { opacity: 0; transform: scale(1.5); } }
+@keyframes spUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes spFill { to { transform: scaleX(1); } }
+@keyframes spOut { to { opacity: 0; visibility: hidden; transform: scale(1.08); } }
+@media (prefers-reduced-motion: reduce) { .splash { display: none; } }

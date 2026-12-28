@@ -2,6 +2,7 @@ use crate::error::DownloadError;
 use crate::filename::suggest_filename;
 use crate::limiter::RateLimiter;
 use crate::proxy_auth::{ProxyAuth, ProxyAuthProvider};
+use crate::routes::{MultipathOptions, Route, RouteTable, SessionStats};
 use crate::state::{self, Saved, SourceIdentity, state_path, temp_path};
 use crate::url_policy::{self, GuardedResolver, Lookup, ProxyDnsPolicy, SystemLookup};
 use crate::writer::{self, Block, WriterSetup};
@@ -88,6 +89,8 @@ pub struct DownloadOptions {
     /// slowest running chunk instead of going idle (IDM-style dynamic
     /// segmentation). Keeps every connection busy until the very last byte.
     pub dynamic_split: bool,
+    /// Use several network routes for this file. `None` (the default) downloads as always.
+    pub multipath: Option<MultipathOptions>,
 }
 
 impl Default for DownloadOptions {
@@ -102,6 +105,7 @@ impl Default for DownloadOptions {
             retry_base_delay: Duration::from_millis(500),
             progress: None,
             dynamic_split: true,
+            multipath: None,
         }
     }
 }
@@ -385,17 +389,22 @@ impl Downloader {
     /// Inspects the source with a one-byte range request.
     pub async fn probe(&self, url: &str, opts: &DownloadOptions) -> Result<Probe, DownloadError> {
         let (url, opts) = split_credentials(self.checked_url(url).await?, opts);
-        self.probe_url(url, &opts).await
+        self.probe_url(self.client(), url, &opts).await
     }
 
-    async fn probe_url(&self, url: Url, opts: &DownloadOptions) -> Result<Probe, DownloadError> {
-        let resp = self
-            .client()
-            .get(url)
-            .headers(Self::headers(&opts.headers)?)
-            .header(header::RANGE, "bytes=0-0")
-            .send()
-            .await?;
+    /// A client whose connections all go out through `route`'s gateway.
+    fn route_client(&self, route: &Route) -> Result<Client, DownloadError> {
+        let Some(proxy) = route.proxy.clone() else { return Ok(self.client()) };
+        let net = self.net.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let mut cfg = self.cfg.clone();
+        // The gateway is part of the app: it resolves names on its own network and refuses private addresses.
+        cfg.proxy_dns = ProxyDnsPolicy::TrustProxy;
+        build_client(&cfg, &NetCfg { proxy: Some(proxy), ..net }, &self.lookup, None)
+    }
+
+    async fn probe_url(&self, client: Client, url: Url, opts: &DownloadOptions) -> Result<Probe, DownloadError> {
+        let resp =
+            client.get(url).headers(Self::headers(&opts.headers)?).header(header::RANGE, "bytes=0-0").send().await?;
         let status = resp.status();
         let h = resp.headers().clone();
         let final_url = resp.url().clone();
@@ -501,23 +510,71 @@ impl Downloader {
         if dest.exists() && !opts.overwrite {
             return Err(DownloadError::DestinationExists(dest.to_path_buf()));
         }
-        let probe = self.probe_url(url.clone(), opts).await?;
+        // A proxy the user set up is the only allowed way out: routes would go around it.
+        let mut opts = opts.clone();
+        if self.net.lock().map(|n| n.proxy.is_some()).unwrap_or(true) {
+            opts.multipath = None;
+        }
+        let opts = &opts;
+        // With several routes, nothing is sent outside them: not even the first question.
+        let (client, probe) = match &opts.multipath {
+            None => (self.client(), self.probe_url(self.client(), url.clone(), opts).await?),
+            Some(m) => self.probe_routes(&url, opts, m, cancel).await?,
+        };
         // Cookies and credentials were meant for the address the caller gave;
         // a redirect to another site (a CDN) must not receive them.
         let scoped = DownloadOptions { headers: scope_headers(&opts.headers, &url, &probe.final_url), ..opts.clone() };
         match (probe.total, probe.accepts_ranges) {
-            (Some(total), true) if total > 0 => self.download_ranged(&probe, total, dest, &scoped, cancel).await,
+            (Some(total), true) if total > 0 => {
+                self.download_ranged(&client, &probe, total, dest, &scoped, cancel).await
+            }
             // A partial file can only be continued with ranges. A server that sends the whole file now (an expired
             // link's error page, a busy mirror) must not cost what is already on disk.
             _ if has_partial(dest) => Err(DownloadError::SourceChanged(
                 "the server does not offer to continue this file now; the downloaded part is kept".into(),
             )),
-            _ => self.download_stream(&probe, dest, &scoped, cancel).await,
+            _ => self.download_stream(&client, &probe, dest, &scoped, cancel).await,
+        }
+    }
+
+    /// Asks through each route in turn; while there is none (offline, or the VPN dropped) waits for one.
+    async fn probe_routes(
+        &self,
+        url: &Url,
+        opts: &DownloadOptions,
+        mp: &MultipathOptions,
+        cancel: &CancellationToken,
+    ) -> Result<(Client, Probe), DownloadError> {
+        let started = std::time::Instant::now();
+        loop {
+            let mut last = None;
+            for route in mp.table.routes() {
+                let client = self.route_client(&route)?;
+                let asked = tokio::select! {
+                    _ = cancel.cancelled() => return Err(DownloadError::Cancelled),
+                    r = self.probe_url(client.clone(), url.clone(), opts) => r,
+                };
+                match asked {
+                    Ok(p) => return Ok((client, p)),
+                    Err(e) => last = Some(e),
+                }
+            }
+            if let Some(e) = last {
+                return Err(e);
+            }
+            if started.elapsed() > mp.no_route_timeout {
+                return Err(DownloadError::Protocol("no network connection is available for this download".into()));
+            }
+            tokio::select! {
+                _ = cancel.cancelled() => return Err(DownloadError::Cancelled),
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            }
         }
     }
 
     async fn download_ranged(
         &self,
+        client: &Client,
         probe: &Probe,
         total: u64,
         dest: &Path,
@@ -535,13 +592,16 @@ impl Downloader {
         let mut guard = source.clone();
         let saved = state::load(&state_file)
             .filter(|_| std::fs::metadata(&temp).is_ok_and(|m| m.len() == total))
-            .and_then(|st| Some((RangeSet::from_persisted(total, st.ranges).ok()?, st.source)));
+            .and_then(|st| {
+                let ranges = state::drop_damaged(&temp, total, st.ranges, &st.blocks).ok()?;
+                Some((RangeSet::from_persisted(total, ranges).ok()?, st.source))
+            });
         let keep = match &saved {
             Some((set, old)) => match source.compare(old) {
                 Saved::Same => true,
                 Saved::Changed => false,
                 // An error here leaves the partial file as it is: not being able to check is not a reason to lose it.
-                Saved::Unsure => self.bytes_unchanged(probe, total, &temp, set.ranges(), opts, cancel).await?,
+                Saved::Unsure => self.bytes_unchanged(client, probe, total, &temp, set.ranges(), opts, cancel).await?,
             },
             None => false,
         };
@@ -568,6 +628,7 @@ impl Downloader {
         let connections = opts.connections.clamp(1, MAX_CONNECTIONS);
         let missing_total: u64 = missing.iter().map(|r| r.end - r.start).sum();
         let chunk = chunk_size_for(opts.chunk_size, missing_total, connections);
+        let done: Vec<(u64, u64)> = ranges.ranges().iter().map(|r| (r.start, r.end)).collect();
         let queue: VecDeque<ByteRange> = split_chunks(&missing, chunk);
         let queue = Arc::new(Mutex::new(queue));
         let registry: Arc<Mutex<Vec<Arc<Slot>>>> = Arc::default();
@@ -581,23 +642,45 @@ impl Downloader {
             url: probe.final_url.to_string(),
             source: source.clone(),
             progress: opts.progress.clone(),
+            hash_blocks: opts.multipath.is_some(),
         };
         let writer = tokio::task::spawn_blocking(move || writer::run(rx, setup));
 
         let stop = cancel.child_token();
+        let ctx = ChunkCtx {
+            client: self.client(),
+            url: probe.final_url.clone(),
+            headers: Self::headers(&opts.headers)?,
+            source: guard.clone(),
+            max_retries: opts.max_retries,
+            base_delay: opts.retry_base_delay,
+            tx: tx.clone(),
+            stop: stop.clone(),
+            lane: stop.clone(),
+            meter: None,
+            limiter: Some(Arc::clone(&self.limiter)),
+        };
+        let mut first_err: Option<DownloadError> = None;
         let mut workers = JoinSet::new();
-        for _ in 0..connections {
-            let ctx = ChunkCtx {
-                client: self.client(),
-                url: probe.final_url.clone(),
-                headers: Self::headers(&opts.headers)?,
-                source: guard.clone(),
+        let single = if opts.multipath.is_some() { 0 } else { connections };
+        if let Some(mp) = &opts.multipath {
+            mp.stats.begin(total, &done);
+            let job = multipath::Job {
+                probe,
+                ctx: ctx.clone(),
+                total,
+                missing: missing.clone(),
+                headers: &opts.headers,
+                connections,
+                chunk_size: opts.chunk_size,
+                dynamic,
                 max_retries: opts.max_retries,
                 base_delay: opts.retry_base_delay,
-                tx: tx.clone(),
-                stop: stop.clone(),
-                limiter: Some(Arc::clone(&self.limiter)),
             };
+            first_err = self.run_routes(job, mp).await.err();
+        }
+        for _ in 0..single {
+            let ctx = ctx.clone();
             let queue = Arc::clone(&queue);
             let registry = Arc::clone(&registry);
             workers.spawn(async move {
@@ -627,9 +710,9 @@ impl Downloader {
                 }
             });
         }
+        drop(ctx);
         drop(tx);
 
-        let mut first_err: Option<DownloadError> = None;
         while let Some(joined) = workers.join_next().await {
             let res = joined.unwrap_or_else(|e| Err(DownloadError::Protocol(format!("worker panicked: {e}"))));
             if let Err(e) = res {
@@ -670,14 +753,22 @@ impl Downloader {
             .await
             .map_err(|e| DownloadError::Protocol(format!("finalize panicked: {e}")))??;
         let _ = std::fs::remove_file(&state_file);
+        if let Some(mp) = &opts.multipath {
+            let path = dest.to_path_buf();
+            if let Ok(Ok(sha)) = tokio::task::spawn_blocking(move || nova_integrity::sha256_file(&path)).await {
+                mp.stats.set_sha256(sha);
+            }
+        }
         Ok(DownloadOutcome { path: dest.to_path_buf(), bytes: total, resumed, connections_used: connections })
     }
 
     /// Compares samples of the partial file with the server's copy, for servers whose validators cannot say whether
     /// the file is still the same one. `false` means it is not. This is a check of samples, not a proof; an expected
     /// SHA-256, when there is one, still decides at the end.
+    #[allow(clippy::too_many_arguments)]
     async fn bytes_unchanged(
         &self,
+        client: &Client,
         probe: &Probe,
         total: u64,
         temp: &Path,
@@ -691,7 +782,7 @@ impl Downloader {
             let remote = loop {
                 let attempt = tokio::select! {
                     _ = cancel.cancelled() => return Err(DownloadError::Cancelled),
-                    r = self.fetch_sample(&probe.final_url, total, sample, &opts.headers) => r,
+                    r = self.fetch_sample(client, &probe.final_url, total, sample, &opts.headers) => r,
                 };
                 match attempt {
                     Ok(bytes) => break bytes,
@@ -719,13 +810,13 @@ impl Downloader {
     /// Exactly the bytes of `range`; `None` when the server's file now has another size.
     async fn fetch_sample(
         &self,
+        client: &Client,
         url: &Url,
         total: u64,
         range: ByteRange,
         headers: &[(String, String)],
     ) -> Result<Option<Vec<u8>>, DownloadError> {
-        let resp = self
-            .client()
+        let resp = client
             .get(url.clone())
             .headers(Self::headers(headers)?)
             .header(header::RANGE, format!("bytes={}-{}", range.start, range.end - 1))
@@ -761,6 +852,7 @@ impl Downloader {
     /// Fallback for servers without Range support: one connection, no resume.
     async fn download_stream(
         &self,
+        client: &Client,
         probe: &Probe,
         dest: &Path,
         opts: &DownloadOptions,
@@ -768,7 +860,7 @@ impl Downloader {
     ) -> Result<DownloadOutcome, DownloadError> {
         state::remove_all(dest);
         let temp = temp_path(dest);
-        let resp = self.client().get(probe.final_url.clone()).headers(Self::headers(&opts.headers)?).send().await?;
+        let resp = client.get(probe.final_url.clone()).headers(Self::headers(&opts.headers)?).send().await?;
         if !resp.status().is_success() {
             return Err(DownloadError::HttpStatus { status: resp.status().as_u16() });
         }
@@ -997,6 +1089,7 @@ pub(crate) fn scope_headers(headers: &[(String, String)], original: &Url, target
     headers.iter().filter(|(k, _)| !is_sensitive_header(k)).cloned().collect()
 }
 
+#[derive(Clone)]
 struct ChunkCtx {
     client: Client,
     url: Url,
@@ -1006,7 +1099,20 @@ struct ChunkCtx {
     base_delay: Duration,
     tx: mpsc::Sender<Block>,
     stop: CancellationToken,
+    /// Stops this connection only: its route left, or reached its data limit. Child of `stop`.
+    lane: CancellationToken,
+    meter: Option<Meter>,
     limiter: Option<Arc<RateLimiter>>,
+}
+
+/// Counts what one route carries.
+#[derive(Clone)]
+struct Meter {
+    table: Arc<RouteTable>,
+    stats: Arc<SessionStats>,
+    id: String,
+    index: usize,
+    budget: Option<u64>,
 }
 
 impl ChunkCtx {
@@ -1050,13 +1156,17 @@ impl ChunkCtx {
         if let Some(v) = self.source.if_range() {
             req = req.header(header::IF_RANGE, v);
         }
-        let resp = req.send().await?;
+        let resp = tokio::select! {
+            _ = self.lane.cancelled() => return Err(DownloadError::Cancelled),
+            r = req.send() => r?,
+        };
         self.check_response(&resp, start, end)?;
         let mut stream = resp.bytes_stream();
         let mut received = 0u64;
         loop {
             let item = tokio::select! {
-                _ = self.stop.cancelled() => return Err(DownloadError::Cancelled),
+                biased;
+                _ = self.lane.cancelled() => return Err(DownloadError::Cancelled),
                 item = stream.next() => item,
             };
             let Some(item) = item else { break };
@@ -1072,6 +1182,14 @@ impl ChunkCtx {
             // The back half of this chunk may have been taken over by another
             // connection meanwhile: only the reserved bytes are written here.
             let (offset, n) = slot.reserve(len);
+            if let Some(m) = &self.meter {
+                m.stats.record(m.index, len, offset, n);
+                // The bytes in hand are still written; the route is just not asked for more.
+                let used = m.table.add_used(&m.id, len);
+                if m.budget.is_some_and(|b| used >= b) {
+                    self.lane.cancel();
+                }
+            }
             if n == 0 {
                 return Ok(());
             }
@@ -1115,6 +1233,49 @@ impl ChunkCtx {
         Ok(())
     }
 }
+
+/// Exactly `range` through `client`, with the time to the first answer and to the last byte.
+async fn sample(
+    client: &Client,
+    url: &Url,
+    headers: HeaderMap,
+    total: u64,
+    range: ByteRange,
+) -> Result<(Vec<u8>, Duration, Duration), DownloadError> {
+    let started = std::time::Instant::now();
+    let resp = client
+        .get(url.clone())
+        .headers(headers)
+        .header(header::RANGE, format!("bytes={}-{}", range.start, range.end - 1))
+        .send()
+        .await?;
+    let latency = started.elapsed();
+    match resp.status() {
+        StatusCode::PARTIAL_CONTENT => {}
+        StatusCode::OK => return Err(DownloadError::SourceChanged("server ignored the range request".into())),
+        s => return Err(DownloadError::HttpStatus { status: s.as_u16() }),
+    }
+    match header_str(resp.headers(), header::CONTENT_RANGE).and_then(|v| parse_content_range(&v)) {
+        Some((Some((a, b)), t)) if a == range.start && b + 1 == range.end && t.is_none_or(|t| t == total) => {}
+        _ => return Err(DownloadError::SourceChanged("this route is served a different file".into())),
+    }
+    let want = (range.end - range.start) as usize;
+    let mut bytes = Vec::with_capacity(want);
+    let mut stream = resp.bytes_stream();
+    while let Some(piece) = stream.next().await {
+        bytes.extend_from_slice(&piece?);
+        if bytes.len() > want {
+            return Err(DownloadError::Protocol("server sent more data than requested".into()));
+        }
+    }
+    if bytes.len() != want {
+        return Err(DownloadError::Truncated { expected: want as u64, received: bytes.len() as u64 });
+    }
+    Ok((bytes, latency, started.elapsed()))
+}
+
+#[path = "multipath.rs"]
+mod multipath;
 
 #[cfg(test)]
 mod chunk_tests {

@@ -38,6 +38,7 @@ object Backend {
             ProxyStore.restore(app)
             Tracker.attach(app)
             NetworkGuard.init(app)
+            MultiNet.init(app)
             Scheduler.apply(app)
         }
         return ok

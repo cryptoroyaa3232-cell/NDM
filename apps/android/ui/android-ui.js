@@ -1621,6 +1621,10 @@ const aiRequestHistory = (history) => {
     session.title = chatTitle(session.messages);
 
     const sessions = loadChats().filter((s) => s.id !== session.id);
+    if (!session.messages.length) {
+      saveChats(sessions.slice(0, 5));
+      return;
+    }
     sessions.push({
       id: session.id,
       title: session.title,
@@ -1704,6 +1708,7 @@ const aiRequestHistory = (history) => {
         <div class="ai-head-actions">
           <button type="button" class="btn ghost sm" id="ai-history">${icon("history")} ${esc(t("ai_history"))}</button>
           <button type="button" class="btn primary sm" id="ai-new">${icon("plus")} ${esc(t("ai_new_chat"))}</button>
+          <button type="button" class="round sm" id="ai-clear" aria-label="${esc(t("ai_clear"))}" title="${esc(t("ai_clear"))}">${icon("trash")}</button>
         </div>
       </div>
       <div class="ai-context">${icon("shield-check")}<span>${esc(t(aiShare() ? "ai_chat_shared" : "ai_chat_private"))}</span></div>
@@ -1856,6 +1861,19 @@ const aiRequestHistory = (history) => {
     $("#ai-new", rec.body).onclick = () => {
       rec.close();
       openAiChat(null, true);
+    };
+    $("#ai-clear", rec.body).onclick = () => {
+      const active = busyId;
+      if (active) {
+        busyId = "";
+        epoch++;
+        setBusy(false);
+        invoke("ai_cancel", { request_id: active }).catch(() => {});
+      }
+      hist = [];
+      persist();
+      draw();
+      toast(t("ai_cleared"));
     };
 
     log.addEventListener("click", (e) => {

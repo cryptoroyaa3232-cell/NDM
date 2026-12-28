@@ -39,6 +39,13 @@ object Updates {
     private const val WORK_NOW = "ndm_github_update_check_now"
     private const val WORK_PERIODIC = "ndm_github_update_check_periodic"
     private const val KEY_NOTIFIED_VERSION = "last_notified_update_version"
+    private const val KEY_LAST_CHECKED_AT = "last_update_check_at"
+    private const val KEY_AVAILABLE_VERSION = "available_update_version"
+    private const val KEY_AVAILABLE_TAG = "available_update_tag"
+    private const val KEY_AVAILABLE_ASSET = "available_update_asset"
+    private const val KEY_AVAILABLE_URL = "available_update_url"
+    private const val KEY_AVAILABLE_SIZE = "available_update_size"
+    private const val CHECK_CACHE_MS = 6 * 60 * 60 * 1000L
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < 26) return
@@ -67,6 +74,84 @@ object Updates {
         val work = WorkManager.getInstance(context)
         work.enqueueUniqueWork(WORK_NOW, ExistingWorkPolicy.KEEP, immediate)
         work.enqueueUniquePeriodicWork(WORK_PERIODIC, ExistingPeriodicWorkPolicy.KEEP, periodic)
+    }
+
+    /** Fetches the newest valid Android APK from the same GitHub release feed used by notifications. */
+    internal fun fetchLatestRelease(): GithubApkRelease? {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = URL(GithubReleaseParser.RELEASES_API).openConnection() as HttpURLConnection
+            connection.connectTimeout = 12_000
+            connection.readTimeout = 18_000
+            connection.requestMethod = "GET"
+            connection.useCaches = false
+            connection.setRequestProperty("Accept", "application/vnd.github+json")
+            connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+            connection.setRequestProperty("User-Agent", "NDM-Android-Updater")
+
+            val response = connection.responseCode
+            if (response !in 200..299) throw IllegalStateException("GitHub update check returned HTTP $response")
+            val payload = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            GithubReleaseParser.findNewestApk(payload, BuildConfig.VERSION_CODE.toLong())
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    /** Stores only a parser-validated release; a successful "no update" check is cached too. */
+    internal fun rememberCheck(context: Context, release: GithubApkRelease?) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val edit = prefs.edit().putLong(KEY_LAST_CHECKED_AT, System.currentTimeMillis())
+        if (release == null) {
+            edit.remove(KEY_AVAILABLE_VERSION)
+                .remove(KEY_AVAILABLE_TAG)
+                .remove(KEY_AVAILABLE_ASSET)
+                .remove(KEY_AVAILABLE_URL)
+                .remove(KEY_AVAILABLE_SIZE)
+        } else {
+            edit.putLong(KEY_AVAILABLE_VERSION, release.versionCode)
+                .putString(KEY_AVAILABLE_TAG, release.tagName)
+                .putString(KEY_AVAILABLE_ASSET, release.assetName)
+                .putString(KEY_AVAILABLE_URL, release.downloadUrl)
+                .putLong(KEY_AVAILABLE_SIZE, release.sizeBytes)
+        }
+        edit.apply()
+    }
+
+    internal fun hasFreshCheck(context: Context): Boolean {
+        val checkedAt = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getLong(KEY_LAST_CHECKED_AT, 0L)
+        val age = System.currentTimeMillis() - checkedAt
+        return checkedAt > 0L && age in 0..CHECK_CACHE_MS
+    }
+
+    /** Returns the cached release only while it is still newer than the installed app and its URL is valid. */
+    internal fun cachedRelease(context: Context): GithubApkRelease? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val versionCode = prefs.getLong(KEY_AVAILABLE_VERSION, -1L)
+        val tagName = prefs.getString(KEY_AVAILABLE_TAG, null) ?: return null
+        val assetName = prefs.getString(KEY_AVAILABLE_ASSET, null) ?: return null
+        val downloadUrl = prefs.getString(KEY_AVAILABLE_URL, null) ?: return null
+        val sizeBytes = prefs.getLong(KEY_AVAILABLE_SIZE, 0L)
+        if (versionCode <= BuildConfig.VERSION_CODE.toLong() ||
+            sizeBytes < 1_000_000L ||
+            !GithubReleaseParser.isValidDownloadUrl(downloadUrl, assetName)
+        ) return null
+        return GithubApkRelease(versionCode, tagName, assetName, downloadUrl, sizeBytes)
+    }
+
+    /** Starts the existing DownloadManager receiver using the last validated release; no URL comes from JavaScript. */
+    internal fun downloadLatest(context: Context): Boolean {
+        val release = cachedRelease(context) ?: return false
+        val download = Intent(context, UpdateDownloadReceiver::class.java)
+            .setAction(ACTION_DOWNLOAD)
+            .putExtra(EXTRA_URL, release.downloadUrl)
+            .putExtra(EXTRA_ASSET_NAME, release.assetName)
+            .putExtra(EXTRA_VERSION_CODE, release.versionCode)
+            .putExtra(EXTRA_SIZE, release.sizeBytes)
+            .putExtra(EXTRA_TAG, release.tagName)
+        context.sendBroadcast(download)
+        return true
     }
 
     internal fun notifyAvailable(context: Context, release: GithubApkRelease): Boolean {
@@ -168,38 +253,21 @@ object Updates {
 }
 
 class UpdateCheckWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
-    override fun doWork(): Result {
-        var connection: HttpURLConnection? = null
-        return try {
-            connection = URL(GithubReleaseParser.RELEASES_API).openConnection() as HttpURLConnection
-            connection.connectTimeout = 12_000
-            connection.readTimeout = 18_000
-            connection.requestMethod = "GET"
-            connection.useCaches = false
-            connection.setRequestProperty("Accept", "application/vnd.github+json")
-            connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-            connection.setRequestProperty("User-Agent", "NDM-Android-Updater")
-
-            val response = connection.responseCode
-            if (response !in 200..299) return Result.retry()
-
-            val payload = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val release = GithubReleaseParser.findNewestApk(payload, BuildConfig.VERSION_CODE.toLong())
-            if (release == null) {
-                Updates.cancelAvailable(applicationContext)
-                Result.success()
-            } else if (Updates.wasNotified(applicationContext, release.versionCode)) {
-                Result.success()
-            } else {
-                if (Updates.notifyAvailable(applicationContext, release)) {
-                    Updates.markNotified(applicationContext, release.versionCode)
-                }
-                Result.success()
+    override fun doWork(): Result = try {
+        val release = Updates.fetchLatestRelease()
+        Updates.rememberCheck(applicationContext, release)
+        if (release == null) {
+            Updates.cancelAvailable(applicationContext)
+            Result.success()
+        } else if (Updates.wasNotified(applicationContext, release.versionCode)) {
+            Result.success()
+        } else {
+            if (Updates.notifyAvailable(applicationContext, release)) {
+                Updates.markNotified(applicationContext, release.versionCode)
             }
-        } catch (_: Exception) {
-            Result.retry()
-        } finally {
-            connection?.disconnect()
+            Result.success()
         }
+    } catch (_: Exception) {
+        Result.retry()
     }
 }

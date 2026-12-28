@@ -36,6 +36,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.lang.ref.WeakReference
 import kotlin.concurrent.thread
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Hosts the Android screens (`assets/ui/index.html`, the Android-only web UI) in a WebView. Commands go to the Rust
@@ -50,6 +51,7 @@ class MainActivity : Activity(), Bridge.Listener {
     private var pageReady = false
     private var pendingUrl: String? = null
     private var started = false
+    private val updateCheckInFlight = AtomicBoolean(false)
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -582,6 +584,40 @@ class MainActivity : Activity(), Bridge.Listener {
 
         @JavascriptInterface
         fun published(): String = Publisher.mapJson(this@MainActivity)
+
+        /** Checks GitHub off the UI thread and returns a small status event to the Android page. */
+        @JavascriptInterface
+        fun checkForUpdates(force: Boolean) {
+            if (!updateCheckInFlight.compareAndSet(false, true)) return
+            thread(name = "ndm-update-check") {
+                val payload = try {
+                    val release = if (!force && Updates.hasFreshCheck(this@MainActivity)) {
+                        Updates.cachedRelease(this@MainActivity)
+                    } else {
+                        Updates.fetchLatestRelease().also {
+                            Updates.rememberCheck(this@MainActivity, it)
+                        }
+                    }
+                    val result = JSONObject()
+                        .put("status", if (release == null) "current" else "available")
+                        .put("manual", force)
+                    if (release != null) {
+                        result.put("versionCode", release.versionCode)
+                            .put("tagName", release.tagName)
+                            .put("sizeBytes", release.sizeBytes)
+                    }
+                    result.toString()
+                } catch (_: Exception) {
+                    JSONObject().put("status", "error").put("manual", force).toString()
+                }
+                updateCheckInFlight.set(false)
+                js("window.__nova && window.__nova.notice('update-check', ${JSONObject.quote(payload)})")
+            }
+        }
+
+        /** The page supplies no URL or file path; the native side downloads only the cached validated GitHub APK. */
+        @JavascriptInterface
+        fun downloadLatestUpdate(): Boolean = Updates.downloadLatest(this@MainActivity)
 
         @JavascriptInterface
         fun version(): String = try {

@@ -93,6 +93,8 @@
     exactAlarms: () => safe(() => host.exactAlarms(), true),
     requestExactAlarms: () => safe(() => host.requestExactAlarms(), undefined),
     published: () => { try { return JSON.parse(host.published() || "{}"); } catch { return {}; } },
+    checkForUpdates: (force) => safe(() => host.checkForUpdates(!!force), undefined),
+    downloadLatestUpdate: () => safe(() => host.downloadLatestUpdate(), false),
     version: () => safe(() => host.version() || "", ""),
     publicFolder: () => safe(() => host.publicFolder() || "Download/Nova download manager", "Download/Nova download manager"),
   };

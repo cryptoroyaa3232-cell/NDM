@@ -25,6 +25,7 @@
     hinted: false,
     lastClip: "",
     notifAsked: false,
+    update: { status: "idle", versionCode: 0, tagName: "", sizeBytes: 0, manual: false },
     ready: false,
   };
 
@@ -105,15 +106,68 @@
   }
 
   /** A warning that floats above the tab bar. It can always be closed and never moves the cards. */
-  function showNotice({ text, sub = "", actions = [], tone = "warn" }) {
+  function showNotice({ text, sub = "", actions = [], tone = "warn", onDismiss = null }) {
     const n = $("#notice");
+    let dismissed = false;
+    const dismiss = () => {
+      if (dismissed) return;
+      dismissed = true;
+      n.hidden = true;
+      if (typeof onDismiss === "function") onDismiss();
+    };
     n.hidden = false;
     n.className = "notice " + tone;
     n.innerHTML = `${icon("info")}<div class="n-text"><b>${esc(text)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</div>
       ${actions.map((a, i) => `<button type="button" class="n-act" data-i="${i}">${esc(a.label)}</button>`).join("")}
       <button type="button" class="n-x" aria-label="${esc(t("close"))}">${icon("x")}</button>`;
-    $$(".n-act", n).forEach((b) => (b.onclick = () => { actions[Number(b.dataset.i)].run(); n.hidden = true; }));
-    $(".n-x", n).onclick = () => { n.hidden = true; };
+    $(".n-act", n).forEach((b) => (b.onclick = () => {
+      try { actions[Number(b.dataset.i)].run(); } finally { dismiss(); }
+    }));
+    $(".n-x", n).onclick = dismiss;
+  }
+
+  const UPDATE_DISMISSED_KEY = "ndm_update_notice_dismissed";
+  function updateNoticeDismissed(versionCode) {
+    try { return window.localStorage.getItem(UPDATE_DISMISSED_KEY) === String(versionCode); } catch { return false; }
+  }
+  function rememberDismissedUpdate(versionCode) {
+    try { window.localStorage.setItem(UPDATE_DISMISSED_KEY, String(versionCode)); } catch { /* local storage may be disabled */ }
+  }
+  function downloadLatestUpdate() {
+    const started = phone.downloadLatestUpdate();
+    toast(t(started ? "update_download_requested" : "update_download_failed"), !started);
+  }
+  function handleUpdateCheck(result) {
+    if (!result || !["available", "current", "error"].includes(result.status)) return;
+    state.update = {
+      status: result.status,
+      versionCode: Number(result.versionCode) || 0,
+      tagName: String(result.tagName || ""),
+      sizeBytes: Number(result.sizeBytes) || 0,
+      manual: !!result.manual,
+    };
+    if (state.tab === "settings" && state.sub === "about") renderSettings();
+    if (result.status === "available") {
+      const versionCode = state.update.versionCode;
+      if (versionCode && !updateNoticeDismissed(versionCode)) {
+        showNotice({
+          tone: "update",
+          text: t("update_available_title", { version: num(versionCode, 0) }),
+          sub: t("update_available_text"),
+          actions: [{ label: t("update_download"), run: downloadLatestUpdate }],
+          onDismiss: () => rememberDismissedUpdate(versionCode),
+        });
+      }
+    } else if (result.manual && result.status === "current") {
+      toast(t("update_current"));
+    } else if (result.manual && result.status === "error") {
+      toast(t("update_failed"), true);
+    }
+  }
+  function requestUpdateCheck(force = false) {
+    state.update = { ...state.update, status: "checking", manual: !!force };
+    if (state.tab === "settings" && state.sub === "about") renderSettings();
+    phone.checkForUpdates(!!force);
   }
 
   /* ---------------- sheets: the dark area outside one closes it ---------------- */
@@ -1329,7 +1383,22 @@
   }
   function aboutPage() {
     const v = phone.version();
-    return `<div class="about-mark"><svg viewBox="92 68 852 852"><use href="#i-brand"/></svg></div><p class="note">${esc(t("about_text"))}</p><dl class="kv"><dt>${esc(t("about_version"))}</dt><dd class="ltr">${esc(v || "—")}</dd></dl>`;
+    const update = state.update || { status: "idle", versionCode: 0, sizeBytes: 0 };
+    const statusKey = update.status === "checking" ? "update_checking" :
+      update.status === "current" ? "update_current" :
+      update.status === "available" ? "update_available_about" :
+      update.status === "error" ? "update_failed" : "update_idle";
+    const statusText = statusKey === "update_available_about"
+      ? t(statusKey, { version: num(update.versionCode, 0), size: update.sizeBytes ? fmtBytes(update.sizeBytes) : "" })
+      : t(statusKey);
+    return `<div class="about-mark"><svg viewBox="92 68 852 852"><use href="#i-brand"/></svg></div>
+      <p class="note">${esc(t("about_text"))}</p>
+      <dl class="kv"><dt>${esc(t("about_version"))}</dt><dd class="ltr">${esc(v || "—")}</dd></dl>
+      <p class="note dim" id="about-update-status" aria-live="polite">${esc(statusText)}</p>
+      <div class="s-actions">
+        ${btn("about-update-check", "ghost", t(update.status === "checking" ? "update_checking" : "update_check"), "retry")}
+        ${update.status === "available" ? btn("about-update-download", "primary", t("update_download"), "download") : ""}
+      </div>`;
   }
 
   function rowHtml(r) {
@@ -1353,6 +1422,8 @@
       <div class="rows">${page.custom ? page.custom() : page.rows().map(rowHtml).join("")}${page.extra ? page.extra() : ""}</div>`;
     if (state.sub === "ai") bindAi(box);
     if (state.sub === "multi" && multiCfg().on) startMultiPolling();
+    const updateCheck = $("#about-update-check", box);
+    if (updateCheck) updateCheck.disabled = state.update.status === "checking";
     const od = $("#open-dl", box);
     if (od) od.onclick = () => { if (!phone.openDownloads()) toast(t("open_failed"), true); };
     const pc = $("#proxy-cred-clear", box);
@@ -1362,6 +1433,8 @@
   }
 
   $("#settings").addEventListener("click", (e) => {
+    if (e.target.closest("#about-update-check")) { requestUpdateCheck(true); return; }
+    if (e.target.closest("#about-update-download")) { downloadLatestUpdate(); return; }
     const page = e.target.closest("[data-page]");
     if (page) { state.sub = page.dataset.page; renderSettings(); $("#pane-settings").scrollTop = 0; return; }
     if (e.target.closest("#set-back")) { state.sub = null; renderSettings(); return; }
@@ -2068,6 +2141,7 @@ const aiRequestHistory = (history) => {
     on("notice:publish-failed", (p) => showNotice({ tone: "err", text: t("publish_failed", { n: (p && p.name) || "" }), sub: (p && p.reason) || t("publish_failed_d") }));
     on("notice:wifi-paused", () => toast(t("wifi_paused")));
     on("notice:notifications", () => { if (state.tab === "settings" && state.sub === "notifications") renderSettings(); });
+    on("notice:update-check", handleUpdateCheck);
     darkQuery.addEventListener && darkQuery.addEventListener("change", applyTheme);
     on("notice:theme", applyTheme);
     // A schedule changed the settings from outside this screen.
@@ -2095,6 +2169,7 @@ const aiRequestHistory = (history) => {
     state.ready = true;
     setTimeout(() => { const sp = $("#splash"); if (sp) sp.remove(); }, 1650);
     setTimeout(clipCheck, 2000);
+    setTimeout(() => phone.checkForUpdates(false), 1800);
   }
 
   window.addEventListener("error", (e) => showNotice({ tone: "err", text: t("js_error"), sub: String(e.message || e.error || "") }));

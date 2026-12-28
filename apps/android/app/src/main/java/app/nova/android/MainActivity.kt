@@ -4,10 +4,12 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
@@ -27,6 +29,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -36,6 +39,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.lang.ref.WeakReference
 import kotlin.concurrent.thread
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Hosts the Android screens (`assets/ui/index.html`, the Android-only web UI) in a WebView. Commands go to the Rust
@@ -50,6 +54,26 @@ class MainActivity : Activity(), Bridge.Listener {
     private var pageReady = false
     private var pendingUrl: String? = null
     private var started = false
+    private val updateCheckInFlight = AtomicBoolean(false)
+    private val updateCheckPendingManual = AtomicBoolean(false)
+    private var updateReceiverRegistered = false
+    private val updateAvailableReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != Updates.ACTION_AVAILABLE) return
+            val versionCode = intent.getLongExtra(Updates.EXTRA_AVAILABLE_VERSION, 0L)
+            val tagName = intent.getStringExtra(Updates.EXTRA_AVAILABLE_TAG) ?: return
+            val sizeBytes = intent.getLongExtra(Updates.EXTRA_AVAILABLE_SIZE, 0L)
+            if (versionCode <= BuildConfig.VERSION_CODE.toLong() || sizeBytes < 1_000_000L) return
+            val payload = JSONObject()
+                .put("status", "available")
+                .put("manual", false)
+                .put("versionCode", versionCode)
+                .put("tagName", tagName)
+                .put("sizeBytes", sizeBytes)
+                .toString()
+            js("window.__nova && window.__nova.notice('update-check', ${JSONObject.quote(payload)})")
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -122,6 +146,25 @@ class MainActivity : Activity(), Bridge.Listener {
             setSupportMultipleWindows(false)
             setGeolocationEnabled(false)
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(
+            this,
+            updateAvailableReceiver,
+            IntentFilter(Updates.ACTION_AVAILABLE),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        updateReceiverRegistered = true
+    }
+
+    override fun onStop() {
+        if (updateReceiverRegistered) {
+            unregisterReceiver(updateAvailableReceiver)
+            updateReceiverRegistered = false
+        }
+        super.onStop()
     }
 
     override fun onResume() {
@@ -582,6 +625,52 @@ class MainActivity : Activity(), Bridge.Listener {
 
         @JavascriptInterface
         fun published(): String = Publisher.mapJson(this@MainActivity)
+
+        /** Checks GitHub off the UI thread and returns a small status event to the Android page. */
+        @JavascriptInterface
+        fun checkForUpdates(force: Boolean) {
+            if (!updateCheckInFlight.compareAndSet(false, true)) {
+                if (force) updateCheckPendingManual.set(true)
+                return
+            }
+            thread(name = "ndm-update-check") {
+                var manualCheck = force
+                var payload: String
+                do {
+                    updateCheckPendingManual.set(false)
+                    payload = try {
+                        val release = if (!manualCheck && Updates.hasFreshCheck(this@MainActivity)) {
+                            Updates.cachedRelease(this@MainActivity)
+                        } else {
+                            Updates.fetchLatestRelease().also {
+                                Updates.rememberCheck(this@MainActivity, it)
+                            }
+                        }
+                        val result = JSONObject()
+                            .put("status", if (release == null) "current" else "available")
+                            .put("manual", manualCheck)
+                        if (release != null) {
+                            result.put("versionCode", release.versionCode)
+                                .put("tagName", release.tagName)
+                                .put("sizeBytes", release.sizeBytes)
+                        }
+                        result.toString()
+                    } catch (_: Exception) {
+                        JSONObject().put("status", "error").put("manual", manualCheck).toString()
+                    }
+                    manualCheck = updateCheckPendingManual.get()
+                } while (manualCheck)
+
+                updateCheckInFlight.set(false)
+                val runPendingManualCheck = updateCheckPendingManual.getAndSet(false)
+                js("window.__nova && window.__nova.notice('update-check', ${JSONObject.quote(payload)})")
+                if (runPendingManualCheck) checkForUpdates(true)
+            }
+        }
+
+        /** The page supplies no URL or file path; the native side downloads only the cached validated GitHub APK. */
+        @JavascriptInterface
+        fun downloadLatestUpdate(): Boolean = Updates.downloadLatest(this@MainActivity)
 
         @JavascriptInterface
         fun version(): String = try {

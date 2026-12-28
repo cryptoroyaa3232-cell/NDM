@@ -82,6 +82,8 @@ w.NovaHost = {
   isDark() { return log.dark === true; }, setBars(d) { log.bars = d; }, setSaveConfig(m, b) { log.save = [m, b]; }, setTaskFolder(id, sub) { log.taskFolder = [id, sub]; },
   setKeepScreenOn(v) { log.keepOn = v; }, setNotifyDone(v) { log.notifyDone = v; }, setSchedule(j) { log.sched = JSON.parse(j); },
   aiSaveKey(k) { log.savedKey = k; log.hasKey = true; return true; }, aiHasKey() { return log.hasKey === true; }, aiDeleteKey() { log.deletedKey = true; log.hasKey = false; },
+  checkForUpdates(force) { (log.updateChecks ||= []).push(!!force); },
+  downloadLatestUpdate() { log.updateDownloads = (log.updateDownloads || 0) + 1; return true; },
   version() { return '0.4.5'; }, publicFolder() { return 'Download/Nova download manager'; },
 };
 for (const f of ['android-i18n', 'android-shim', 'android-ui']) run(fs.readFileSync(`${ui}/${f}.js`, 'utf8'), f + '.js');
@@ -164,6 +166,24 @@ $('#notif-act').click();
 check(log.notifReq === true, 'notification page really requests the permission');
 w.__nova.back();
 
+// in-app updates: About can check/download, and the home notice is dismissible per release.
+$('#settings [data-page="about"]').click();
+check(!!$('#about-update-check') && /بررسی به‌روزرسانی/.test($('#settings').textContent), 'About includes an update checker');
+$('#about-update-check').click();
+check(log.updateChecks?.includes(true), 'About starts a manual update check through the native bridge');
+w.__nova.notice('update-check', JSON.stringify({ status: 'available', manual: true, versionCode: 999, tagName: 'build-999', sizeBytes: 23000000 }));
+await wait(50);
+check(!!$('#about-update-download') && !$('#notice').hidden, 'an available release is shown in About and as a home notice');
+check(/۹۹۹|999/.test($('#about-update-status').textContent), 'About displays the available release version');
+$('#notice .n-x').click();
+check($('#notice').hidden && w.localStorage.getItem('ndm_update_notice_dismissed') === '999', 'closing the home notice remembers the dismissed version');
+w.__nova.notice('update-check', JSON.stringify({ status: 'available', manual: false, versionCode: 999, tagName: 'build-999', sizeBytes: 23000000 }));
+await wait(30);
+check($('#notice').hidden, 'the dismissed release notice does not reappear for the same version');
+$('#about-update-download').click();
+check(log.updateDownloads === 1, 'About download button calls the validated native update downloader');
+w.__nova.back();
+
 // language switch
 $('#settings [data-page="general"]').click();
 $('#settings [data-k="language"]').click(); await wait(20);
@@ -173,6 +193,8 @@ check(T.state.tab === 'settings' && $('#track').style.transform === 'translate3d
 w.__nova.back();
 T.goTab('queue', { animate: false });
 check(/^translate3d\(0px/.test($('#track').style.transform), 'ltr: queue is the left-most tab');
+await wait(1900);
+check(log.updateChecks?.includes(false), 'the home screen performs an automatic update check at startup');
 
 // add dialog: tap outside closes
 $('#fab').click(); await wait(30);

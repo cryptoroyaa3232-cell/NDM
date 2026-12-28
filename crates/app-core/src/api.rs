@@ -68,7 +68,10 @@ impl Core {
     ) -> Self {
         let grabs = Grabs::new(manager.runtime());
         let downloader = Arc::clone(&env.downloader);
-        let ai = nova_ai::Ai::new(Arc::new(move || downloader.http_client()), None);
+        let ai = nova_ai::Ai::new(
+            Arc::new(move || downloader.ai_http_client().unwrap_or_else(|_| downloader.http_client())),
+            None,
+        );
         // A failed attach only means no credentials are sent; the proxy address itself still applies.
         let _ = proxy.attach(&env.downloader);
         Self {

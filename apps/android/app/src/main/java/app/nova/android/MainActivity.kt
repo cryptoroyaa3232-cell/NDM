@@ -52,6 +52,7 @@ class MainActivity : Activity(), Bridge.Listener {
     private var pendingUrl: String? = null
     private var started = false
     private val updateCheckInFlight = AtomicBoolean(false)
+    private val updateCheckPendingManual = AtomicBoolean(false)
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -588,30 +589,42 @@ class MainActivity : Activity(), Bridge.Listener {
         /** Checks GitHub off the UI thread and returns a small status event to the Android page. */
         @JavascriptInterface
         fun checkForUpdates(force: Boolean) {
-            if (!updateCheckInFlight.compareAndSet(false, true)) return
+            if (!updateCheckInFlight.compareAndSet(false, true)) {
+                if (force) updateCheckPendingManual.set(true)
+                return
+            }
             thread(name = "ndm-update-check") {
-                val payload = try {
-                    val release = if (!force && Updates.hasFreshCheck(this@MainActivity)) {
-                        Updates.cachedRelease(this@MainActivity)
-                    } else {
-                        Updates.fetchLatestRelease().also {
-                            Updates.rememberCheck(this@MainActivity, it)
+                var manualCheck = force
+                var payload: String
+                do {
+                    updateCheckPendingManual.set(false)
+                    payload = try {
+                        val release = if (!manualCheck && Updates.hasFreshCheck(this@MainActivity)) {
+                            Updates.cachedRelease(this@MainActivity)
+                        } else {
+                            Updates.fetchLatestRelease().also {
+                                Updates.rememberCheck(this@MainActivity, it)
+                            }
                         }
+                        val result = JSONObject()
+                            .put("status", if (release == null) "current" else "available")
+                            .put("manual", manualCheck)
+                        if (release != null) {
+                            result.put("versionCode", release.versionCode)
+                                .put("tagName", release.tagName)
+                                .put("sizeBytes", release.sizeBytes)
+                        }
+                        result.toString()
+                    } catch (_: Exception) {
+                        JSONObject().put("status", "error").put("manual", manualCheck).toString()
                     }
-                    val result = JSONObject()
-                        .put("status", if (release == null) "current" else "available")
-                        .put("manual", force)
-                    if (release != null) {
-                        result.put("versionCode", release.versionCode)
-                            .put("tagName", release.tagName)
-                            .put("sizeBytes", release.sizeBytes)
-                    }
-                    result.toString()
-                } catch (_: Exception) {
-                    JSONObject().put("status", "error").put("manual", force).toString()
-                }
+                    manualCheck = updateCheckPendingManual.get()
+                } while (manualCheck)
+
                 updateCheckInFlight.set(false)
+                val runPendingManualCheck = updateCheckPendingManual.getAndSet(false)
                 js("window.__nova && window.__nova.notice('update-check', ${JSONObject.quote(payload)})")
+                if (runPendingManualCheck) checkForUpdates(true)
             }
         }
 

@@ -277,6 +277,48 @@ impl Downloader {
         self.client.read().map(|c| c.clone()).unwrap_or_else(|p| p.into_inner().clone())
     }
 
+    /// A client for the fixed, first-party AI API endpoint.
+    ///
+    /// Unlike downloads, this request never targets a user-provided URL. It therefore
+    /// uses the platform resolver (including its normal IPv4/IPv6 fallback) and disables
+    /// redirects, while retaining the user's configured proxy, credentials and TLS roots.
+    /// Do not use this client for arbitrary URLs.
+    pub fn ai_http_client(&self) -> Result<Client, DownloadError> {
+        let net = self.net.lock().map_err(|_| DownloadError::Protocol("network settings poisoned".into()))?;
+        let provider = self.proxy_auth.read().map_err(|_| {
+            DownloadError::Protocol("proxy credential source poisoned".into())
+        })?.clone();
+        let auth = match (&net.proxy, provider) {
+            (Some(_), Some(provider)) => provider
+                .credentials()
+                .map_err(|_| DownloadError::Protocol("proxy credentials are not available".into()))?,
+            _ => None,
+        };
+
+        // Do not install the download engine's guarded DNS resolver here: the Gemini base
+        // URL is fixed in nova-ai, and redirects are disabled below.
+        let mut builder = Client::builder()
+            .user_agent(&net.user_agent)
+            .connect_timeout(net.connect_timeout)
+            .read_timeout(net.read_timeout)
+            .redirect(redirect::Policy::none());
+
+        if let Some(p) = net.proxy.as_deref() {
+            let mut proxy = reqwest::Proxy::all(p)
+                .map_err(|e| DownloadError::InvalidUrl(format!("bad proxy address: {e}")))?;
+            if let Some(a) = auth.as_ref() {
+                proxy = proxy.basic_auth(&a.username, &a.password);
+            }
+            builder = builder.proxy(proxy);
+        }
+
+        #[cfg(feature = "bundled-roots")]
+        {
+            builder = builder.use_preconfigured_tls(bundled_tls_config()?);
+        }
+        Ok(builder.build()?)
+    }
+
     fn apply_net(&self, change: impl FnOnce(&mut NetCfg)) -> Result<(), DownloadError> {
         let mut net = self.net.lock().map_err(|_| DownloadError::Protocol("network settings poisoned".into()))?;
         let mut next = net.clone();

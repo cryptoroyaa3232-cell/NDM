@@ -212,11 +212,12 @@ class MainActivity : Activity(), Bridge.Listener {
             if (prefs.getBoolean(KEY_WAITING_INSTALL_PERMISSION, false)) return
             prefs.edit().putBoolean(KEY_WAITING_INSTALL_PERMISSION, true).apply()
             try {
-                val settings = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCE, Uri.parse("package:" + packageName))
+                val settings = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + packageName))
                 startActivityForResult(settings, REQ_INSTALL_PERMISSION)
             } catch (_: Exception) {
                 prefs.edit().putBoolean(KEY_WAITING_INSTALL_PERMISSION, false).apply()
                 Toast.makeText(this, "اجازه نصب برنامه از NDM را در تنظیمات فعال کن", Toast.LENGTH_LONG).show()
+                Updates.notifyReady(this, versionCode, path)
             }
             return
         }
@@ -239,6 +240,7 @@ class MainActivity : Activity(), Bridge.Listener {
             startActivity(install)
         } catch (_: Exception) {
             Toast.makeText(this, "نصاب اندروید در دسترس نیست", Toast.LENGTH_LONG).show()
+            Updates.notifyReady(this, versionCode, apk.absolutePath)
         }
     }
 
@@ -252,6 +254,8 @@ class MainActivity : Activity(), Bridge.Listener {
             installPendingUpdate()
         } else {
             Toast.makeText(this, "برای نصب آپدیت، اجازه نصب برنامه از این منبع را فعال کن", Toast.LENGTH_LONG).show()
+            val path = prefs.getString(KEY_PENDING_UPDATE_PATH, null)
+            if (!path.isNullOrBlank()) Updates.notifyReady(this, prefs.getLong(KEY_PENDING_UPDATE_VERSION, -1L), path)
         }
     }
 

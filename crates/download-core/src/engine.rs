@@ -302,7 +302,9 @@ impl Downloader {
         let mut builder = Client::builder()
             .user_agent(&net.user_agent)
             .connect_timeout(net.connect_timeout)
-            .read_timeout(net.read_timeout)
+            // AI responses may take longer than a download chunk; this must not inherit the
+            // user's download idle-timeout setting. The per-request 120s deadline is the cap.
+            .read_timeout(Duration::from_secs(125))
             .redirect(redirect::Policy::none());
 
         if let Some(p) = net.proxy.as_deref() {

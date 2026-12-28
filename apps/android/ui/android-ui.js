@@ -1464,6 +1464,7 @@
      the page never gets it back. Anything the AI proposes to change needs the user's confirmation. */
 
   const aiHasKey = () => phone.aiHasKey();
+  const aiKeyNeedsReentry = () => phone.aiKeyNeedsReentry();
   const aiOn = () => uiPref("android_ai_on", false);
   const aiModel = () => uiPref("android_ai_model", "");
   const aiConnected = () => aiOn() && aiHasKey() && !!aiModel();
@@ -1488,8 +1489,8 @@
     catch (e) {
       return {
         ok: false,
-        status: e && e.code === "timeout" ? "timeout" : "network_error",
-        message: String(e && (e.message || e.message_fa) || errText(e)),
+        status: e && e.code === "timeout" ? "timeout" : e && e.code === "ai_key_unavailable" ? "key_unavailable" : "network_error",
+        message: String(e && (e.message_fa || e.message) || errText(e)),
       };
     }
   }
@@ -1545,10 +1546,122 @@ const aiRequestHistory = (history) => {
   }
   const actionButtons = (actions) => (actions || []).map((a, i) => `<button type="button" class="btn ghost ai-act" data-i="${i}">${icon("check")}<span dir="auto">${esc(a.label)}</span></button>`).join("");
 
-  /* ---- chat ---- */
-  const HIST_KEY = "ndm_ai_history";
-  const loadHist = () => { try { return JSON.parse(localStorage.getItem(HIST_KEY) || "[]"); } catch { return []; } };
-  const saveHist = (h) => { try { localStorage.setItem(HIST_KEY, JSON.stringify(h.slice(-40))); } catch { /* storage full or off: the chat still works */ } };
+  /* ---- chat: five resumable conversations, context-aware follow-ups ---- */
+  const CHATS_KEY = "ndm_ai_chats_v1";
+  const LEGACY_HIST_KEY = "ndm_ai_history";
+
+  function chatTitle(messages) {
+    const first = (messages || []).find((m) => m && m.role === "user" && typeof m.text === "string");
+    const title = first ? first.text.replace(/\s+/g, " ").trim() : "";
+    return title ? title.slice(0, 44) : t("ai_new_chat");
+  }
+
+  function saveChats(chats) {
+    try {
+      localStorage.setItem(CHATS_KEY, JSON.stringify(chats.slice(0, 5)));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function loadChats() {
+    try {
+      const raw = localStorage.getItem(CHATS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed
+            .filter((s) => s && typeof s.id === "string" && Array.isArray(s.messages))
+            .map((s) => ({
+              id: s.id,
+              title: typeof s.title === "string" ? s.title : chatTitle(s.messages),
+              updatedAt: Number(s.updatedAt) || 0,
+              messages: s.messages.filter((m) => m && (m.role === "user" || m.role === "model") && typeof m.text === "string").slice(-40),
+            }))
+            .sort((a, b) => b.updatedAt - a.updatedAt)
+            .slice(0, 5);
+        }
+      }
+    } catch {
+      // Recover from a malformed history value by trying the one-session legacy format below.
+    }
+
+    // Migrate the previous single-chat history instead of discarding it.
+    try {
+      const legacy = JSON.parse(localStorage.getItem(LEGACY_HIST_KEY) || "[]");
+      if (Array.isArray(legacy)) {
+        const messages = legacy
+          .filter((m) => m && (m.role === "user" || m.role === "model") && typeof m.text === "string")
+          .slice(-40);
+        if (messages.length) {
+          const migrated = [{
+            id: "migrated-" + Date.now().toString(36),
+            title: chatTitle(messages),
+            updatedAt: Date.now(),
+            messages,
+          }];
+          if (saveChats(migrated)) localStorage.removeItem(LEGACY_HIST_KEY);
+          return migrated;
+        }
+      }
+    } catch {
+      // A broken legacy value is ignored; it is never used for API credentials.
+    }
+    return [];
+  }
+
+  function newChatSession() {
+    return { id: aiRid(), title: t("ai_new_chat"), updatedAt: Date.now(), messages: [] };
+  }
+
+  function persistChatSession(session, messages) {
+    session.messages = messages.slice(-40);
+    session.updatedAt = Date.now();
+    session.title = chatTitle(session.messages);
+
+    const sessions = loadChats().filter((s) => s.id !== session.id);
+    sessions.push({
+      id: session.id,
+      title: session.title,
+      updatedAt: session.updatedAt,
+      messages: session.messages,
+    });
+    sessions.sort((a, b) => b.updatedAt - a.updatedAt);
+    saveChats(sessions.slice(0, 5));
+  }
+
+  function aiChatDate(value) {
+    try {
+      return new Date(value).toLocaleString(state.lang === "fa" ? "fa-IR" : "en-US", {
+        month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+      });
+    } catch {
+      return "";
+    }
+  }
+
+  function openAiHistory(onSelect) {
+    const sessions = loadChats().sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 5);
+    const rec = openSheet(`<h3 class="s-title">${icon("history")} ${esc(t("ai_history"))}</h3>
+      <p class="s-sub">${esc(t("ai_history_resume"))}</p>
+      ${sessions.length ? `<div class="ai-history-list">${sessions.map((s) => {
+        const last = s.messages[s.messages.length - 1];
+        const preview = last ? String(last.text || "").replace(/\s+/g, " ").slice(0, 100) : "";
+        return `<button type="button" class="ai-history-item" data-chat-id="${esc(s.id)}">
+          <span class="ai-history-top"><b class="ai-history-title" dir="auto">${esc(s.title || t("ai_new_chat"))}</b><span class="ai-history-date ltr">${esc(aiChatDate(s.updatedAt))}</span></span>
+          <span class="ai-history-preview" dir="auto">${esc(preview)}</span>
+        </button>`;
+      }).join("")}</div>` : `<p class="note">${esc(t("ai_history_empty"))}</p>`}
+      <div class="s-actions"><button type="button" class="btn ghost" id="ai-history-close">${esc(t("close"))}</button></div>`, { cls: "tall" });
+    $("#ai-history-close", rec.body).onclick = () => rec.close();
+    rec.body.addEventListener("click", (e) => {
+      const item = e.target.closest("[data-chat-id]");
+      if (!item) return;
+      rec.close();
+      onSelect(item.dataset.chatId);
+    });
+  }
 
   function openAiSetup() {
     const rec = openSheet(`<h3 class="s-title">${icon("sparkle")} ${esc(t("ai_title"))}</h3><p class="s-sub">${esc(t("ai_setup_needed"))}</p>
@@ -1557,17 +1670,47 @@ const aiRequestHistory = (history) => {
     $("#ais-go", rec.body).onclick = () => { rec.close(); state.sub = "ai"; goTab("settings"); renderSettings(); };
   }
 
-  function openAiChat() {
+  function localQuickPrompts() {
+    const tasks = [...state.tasks.values()];
+    const failed = tasks.some((x) => x.status === "failed");
+    const active = tasks.some((x) => ["downloading", "queued", "active", "muxing", "validating"].includes(x.status));
+    const prompts = [];
+    if (failed) prompts.push(t("ai_q1"));
+    if (active) prompts.push(t("ai_q2"));
+    if (tasks.length) prompts.push(t("ai_q4"));
+    prompts.push(t("ai_q5"));
+    if (prompts.length < 3) prompts.push(t("ai_q3"), t("ai_q2"));
+    return [...new Set(prompts)].slice(0, 3);
+  }
+
+  function openAiChat(chatId = null, forceNew = false) {
     if (!aiConnected()) return openAiSetup();
-    let hist = loadHist().filter((m) => m && (m.role === "user" || m.role === "model") && typeof m.text === "string").slice(-40);
+
+    const sessions = loadChats();
+    let session = forceNew
+      ? newChatSession()
+      : sessions.find((s) => s.id === chatId) || sessions[0] || newChatSession();
+    let hist = session.messages.slice(-40);
     let busyId = "";
     let epoch = 0;
     let disposed = false;
-    const rec = openSheet(`<div class="ai-head"><h3 class="s-title">${icon("sparkle")} ${esc(t("ai_title"))}</h3><button type="button" class="round sm" id="ai-clear" aria-label="${esc(t("ai_clear"))}" title="${esc(t("ai_clear"))}">${icon("trash")}</button></div>
+
+    const models = uiPref("android_ai_models", []) || [];
+    const selectedModel = models.find((m) => m.id === aiModel());
+    const modelName = selectedModel ? (selectedModel.name || selectedModel.id) : aiModel();
+
+    const rec = openSheet(`<div class="ai-head">
+        <div class="ai-head-main"><h3 class="s-title">${icon("sparkle")} ${esc(t("ai_title"))}</h3><span class="ai-model-line" dir="auto">${esc(modelName)}</span></div>
+        <div class="ai-head-actions">
+          <button type="button" class="btn ghost sm" id="ai-history">${icon("history")} ${esc(t("ai_history"))}</button>
+          <button type="button" class="btn primary sm" id="ai-new">${icon("plus")} ${esc(t("ai_new_chat"))}</button>
+        </div>
+      </div>
+      <div class="ai-context">${icon("shield-check")}<span>${esc(t(aiShare() ? "ai_chat_shared" : "ai_chat_private"))}</span></div>
       <div id="ai-log" class="ai-log"></div>
-      <div id="ai-busy" class="s-msg busy" hidden><span class="ring-spin sm"></span> ${esc(t("ai_thinking"))} <button type="button" class="btn ghost sm" id="ai-stop">${esc(t("ai_stop"))}</button></div>
-      <div class="ai-in"><textarea id="ai-text" rows="1" dir="auto" placeholder="${esc(t("ai_ph"))}"></textarea><button type="button" class="round sm primary" id="ai-send" aria-label="${esc(t("ai_send"))}">${icon("check")}</button></div>
-      <p class="note dim ai-note">${esc(t(aiShare() ? "ai_note_shared" : "ai_note_private"))}</p>`, {
+      <div id="ai-busy" class="s-msg busy ai-busy" hidden><span class="ring-spin sm"></span> ${esc(t("ai_thinking"))} <button type="button" class="btn ghost sm" id="ai-stop">${esc(t("ai_stop"))}</button></div>
+      <div class="ai-in"><textarea id="ai-text" rows="1" dir="auto" placeholder="${esc(t("ai_ph"))}"></textarea><button type="button" class="round sm primary" id="ai-send" aria-label="${esc(t("ai_send"))}">${icon("send")}</button></div>
+      <p class="note dim ai-note">${esc(aiShare() ? t("ai_note_shared") : t("ai_note_private"))}</p>`, {
         cls: "tall chat",
         onClose: () => {
           disposed = true;
@@ -1577,18 +1720,32 @@ const aiRequestHistory = (history) => {
           if (active) invoke("ai_cancel", { request_id: active }).catch(() => {});
         },
       });
+
     const log = $("#ai-log", rec.body), input = $("#ai-text", rec.body);
     const busyBox = $("#ai-busy", rec.body), sendButton = $("#ai-send", rec.body), stopButton = $("#ai-stop", rec.body);
     const setBusy = (on) => {
       busyBox.hidden = !on;
       sendButton.disabled = on;
       stopButton.disabled = !on;
+      input.disabled = on;
     };
+    const persist = () => persistChatSession(session, hist);
+
     const draw = () => {
       if (!hist.length) {
-        log.innerHTML = `<p class="note">${esc(t("ai_hello"))}</p><div class="chips">${[1, 2, 3, 4].map((i) => `<button type="button" class="chip pick" data-q="${i}">${esc(t("ai_q" + i))}</button>`).join("")}</div>`;
+        const prompts = localQuickPrompts();
+        log.innerHTML = `<div class="ai-empty">
+          <div class="ai-empty-title">${icon("sparkle")} ${esc(t("ai_hello"))}</div>
+          <div class="ai-quick-list">${prompts.map((q, i) => `<button type="button" class="btn ghost ai-quick" data-ai-quick="${i}">${icon("arrow-up-right")}<span dir="auto">${esc(q)}</span></button>`).join("")}</div>
+        </div>`;
         return;
       }
+
+      let lastAssistant = -1;
+      for (let i = hist.length - 1; i >= 0; i--) {
+        if (hist[i].role === "model" && !hist[i].err) { lastAssistant = i; break; }
+      }
+
       log.innerHTML = hist.map((m, i) => {
         const actions = !m.err && Array.isArray(m.actions) && m.actions.length
           ? `<div class="ai-actions">${actionButtons(m.actions)}</div>`
@@ -1596,15 +1753,28 @@ const aiRequestHistory = (history) => {
         const retry = m.err && m.retry && i === hist.length - 1
           ? `<button type="button" class="btn ghost sm" data-ai-retry="1">${esc(t("ai_retry"))}</button>`
           : "";
-        return `<div class="msg ${m.role}${m.err ? " err" : ""}" data-message-index="${i}" dir="auto">${esc(m.text)}${actions}${retry}</div>`;
+        const copy = m.role === "model" && !m.err
+          ? `<div class="ai-message-tools"><button type="button" data-ai-copy="${i}">${icon("copy")} ${esc(t("ai_copy_answer"))}</button></div>`
+          : "";
+        const suggestions = i === lastAssistant && Array.isArray(m.suggestions) && m.suggestions.length
+          ? `<div class="ai-followups"><span class="ai-followups-label">${esc(t("ai_suggested_next"))}</span>
+              ${m.suggestions.slice(0, 3).map((q, j) => `<button type="button" class="btn ghost ai-followup" data-ai-suggestion="${i}" data-suggestion-index="${j}" dir="auto">${esc(q)}</button>`).join("")}
+            </div>`
+          : "";
+        return `<div class="msg ${m.role}${m.err ? " err" : ""}" data-message-index="${i}" dir="auto">${esc(m.text)}${actions}${retry}${suggestions}${copy}</div>`;
       }).join("");
       log.scrollTop = log.scrollHeight;
     };
-    const persist = () => saveHist(hist);
+
+    const resizeInput = () => {
+      input.style.height = "auto";
+      input.style.height = `${Math.min(input.scrollHeight, 132)}px`;
+    };
+
     const send = async (text) => {
       if (busyId || disposed) return;
-      if (text) {
-        hist.push({ role: "user", text });
+      if (typeof text === "string" && text.trim()) {
+        hist.push({ role: "user", text: text.trim() });
       } else {
         const last = hist[hist.length - 1];
         if (!last || !last.err || !last.retry) return;
@@ -1623,7 +1793,7 @@ const aiRequestHistory = (history) => {
         const history = aiRequestHistory(hist);
         result = await aiCall("ai_chat", { history, context: aiContext() }, requestId);
       } catch (e) {
-        result = { ok: false, status: "network_error", message: errText(e) };
+        result = { ok: false, status: e && e.code === "ai_key_unavailable" ? "key_unavailable" : "network_error", message: errText(e) };
       } finally {
         if (busyId === requestId) {
           busyId = "";
@@ -1631,8 +1801,16 @@ const aiRequestHistory = (history) => {
         }
       }
       if (disposed || requestEpoch !== epoch) return;
+
       if (result && result.ok && typeof result.data?.reply === "string" && result.data.reply.trim()) {
-        hist.push({ role: "model", text: result.data.reply.trim(), actions: Array.isArray(result.data.actions) ? result.data.actions : [] });
+        hist.push({
+          role: "model",
+          text: result.data.reply.trim(),
+          actions: Array.isArray(result.data.actions) ? result.data.actions : [],
+          suggestions: Array.isArray(result.data.suggestions)
+            ? result.data.suggestions.filter((q) => typeof q === "string" && q.trim()).slice(0, 3)
+            : [],
+        });
       } else {
         const failure = result && result.ok
           ? { status: "bad_answer", message: "The service returned an empty answer" }
@@ -1641,20 +1819,24 @@ const aiRequestHistory = (history) => {
           role: "model",
           err: true,
           text: aiErrorText(failure),
-          retry: !["cancelled", "invalid_key"].includes(failure.status),
+          retry: !["cancelled", "invalid_key", "key_unavailable"].includes(failure.status),
         });
       }
       hist = hist.slice(-40);
       persist();
       draw();
     };
+
     const submit = () => {
       const value = input.value.trim();
       if (!value || busyId) return;
       input.value = "";
+      resizeInput();
       send(value);
     };
+
     sendButton.onclick = submit;
+    input.addEventListener("input", resizeInput);
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
@@ -1666,22 +1848,32 @@ const aiRequestHistory = (history) => {
       stopButton.disabled = true;
       invoke("ai_cancel", { request_id: busyId }).catch(() => { if (!disposed) stopButton.disabled = false; });
     };
-    $("#ai-clear", rec.body).onclick = () => {
-      const active = busyId;
-      if (active) {
-        busyId = "";
-        epoch++;
-        setBusy(false);
-        invoke("ai_cancel", { request_id: active }).catch(() => {});
-      }
-      hist = [];
-      persist();
-      draw();
-      toast(t("ai_cleared"));
+
+    $("#ai-history", rec.body).onclick = () => openAiHistory((id) => {
+      rec.close();
+      openAiChat(id);
+    });
+    $("#ai-new", rec.body).onclick = () => {
+      rec.close();
+      openAiChat(null, true);
     };
+
     log.addEventListener("click", (e) => {
-      const quick = e.target.closest("[data-q]");
-      if (quick) return send(t("ai_q" + quick.dataset.q));
+      const quick = e.target.closest("[data-ai-quick]");
+      if (quick) return send(localQuickPrompts()[Number(quick.dataset.aiQuick)] || "");
+      const suggested = e.target.closest("[data-ai-suggestion]");
+      if (suggested) {
+        const message = hist[Number(suggested.dataset.aiSuggestion)];
+        const prompt = message?.suggestions?.[Number(suggested.dataset.suggestionIndex)];
+        if (prompt) send(prompt);
+        return;
+      }
+      const copyButton = e.target.closest("[data-ai-copy]");
+      if (copyButton) {
+        const message = hist[Number(copyButton.dataset.aiCopy)];
+        if (message && phone.copy(message.text)) toast(t("ai_copied"));
+        return;
+      }
       if (e.target.closest("[data-ai-retry]")) return send("");
       const actionButton = e.target.closest(".ai-act");
       if (actionButton) {
@@ -1691,6 +1883,7 @@ const aiRequestHistory = (history) => {
         if (action) confirmAction(action, () => {});
       }
     });
+
     setBusy(false);
     draw();
   }
@@ -1736,25 +1929,35 @@ const aiRequestHistory = (history) => {
   }
 
   /* ---- settings page ---- */
-  const aiStatus = () => (!aiHasKey() ? "none" : uiPref("android_ai_status", "connected"));
+  const aiStatus = () => (aiKeyNeedsReentry() ? "key_unavailable" : !aiHasKey() ? "none" : uiPref("android_ai_status", "connected"));
   function aiRows() {
     const models = uiPref("android_ai_models", []) || [];
+    const freePriority = { "gemini-3.8-flash": 0, "gemini-3.5-flash-lite": 1 };
+    const sorted = models.slice().sort((a, b) => (freePriority[a.id] ?? 9) - (freePriority[b.id] ?? 9));
+    const options = sorted.map((m) => {
+      const suffix = m.id === "gemini-3.8-flash" ? " · " + t("ai_free_primary")
+        : m.id === "gemini-3.5-flash-lite" ? " · " + t("ai_free_lite") : "";
+      return [m.id, (m.name || m.id) + suffix];
+    });
     return [
       { key: "ai_on", label: "ai_on", type: "toggle", get: () => aiOn(), set: (v) => setUiPref("android_ai_on", v) },
-      { key: "ai_model", label: "ai_model", type: "choice", options: models.map((m) => [m.id, m.name || m.id]), get: () => aiModel(), set: (v) => setUiPref("android_ai_model", v) },
+      { key: "ai_model", label: "ai_model", type: "choice", options, get: () => aiModel(), set: (v) => setUiPref("android_ai_model", v) },
       { key: "ai_share", label: "ai_share", desc: "ai_share_d", type: "toggle", get: () => aiShare(), set: (v) => setUiPref("android_ai_share", v) },
     ];
   }
   function aiPage() {
-    const rows = aiRows(), st = aiStatus(), has = aiHasKey(), ack = uiPref("android_ai_ack", false);
+    const rows = aiRows(), st = aiStatus(), has = aiHasKey(), needsReentry = aiKeyNeedsReentry(), ack = uiPref("android_ai_ack", false);
     return `${rowHtml(rows[0])}
       <div class="ai-box"><p class="note">${esc(t("ai_cost"))}</p>
+        ${needsReentry ? `<p class="s-msg bad ai-key-note">${esc(t("ai_key_reentry"))}</p>` : ""}
         <label class="chk"><input type="checkbox" id="ai-ack" ${ack ? "checked" : ""}><span>${esc(t("ai_ack"))}</span></label>
-        <div class="field"><input id="ai-key" type="password" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(has ? "••••••••••••" : "AIza…")}"><button type="button" class="btn ghost sm" id="ai-eye">${esc(t("ai_show"))}</button></div>
-        <a class="link" href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener">${esc(t("ai_get_key"))}</a>
+        <div class="field"><input id="ai-key" type="password" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(has ? "••••••••••••" : t("ai_key_placeholder"))}"><button type="button" class="btn ghost sm" id="ai-eye">${esc(t("ai_show"))}</button></div>
+        <a class="link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">${esc(t("ai_get_key"))}</a>
+        <p class="note ai-key-note">${esc(t("ai_key_saved_hint"))}</p>
         <div class="row-btns">${btn("ai-verify", "primary", t("ai_verify"), "check")}${has ? btn("ai-del", "danger", t("ai_delete_key"), "trash") : ""}</div>
         <div class="row static"><div class="r-main"><b>${esc(t("ai_status"))}</b></div><span class="pill ${st === "connected" ? "ok" : st === "none" ? "" : "off"}">${esc(t("ai_status_" + st))}</span></div>
         <p id="ai-msg" class="s-msg" hidden></p></div>
+      <div class="ai-free-box"><b>${esc(t("ai_free_tier"))}</b><p>${esc(t("ai_free_tier_note"))}</p></div>
       ${(uiPref("android_ai_models", []) || []).length ? rowHtml(rows[1]) : ""}${rowHtml(rows[2])}<p class="note dim">${esc(t("ai_privacy"))}</p>`;
   }
   function bindAi(box) {
@@ -1784,7 +1987,8 @@ const aiRequestHistory = (history) => {
       } else {
         const why = String((r.ok ? r.data.message : r.message) || "");
         msg.className = "s-msg bad"; msg.textContent = aiErrorText({ status, message: why });   // stays visible: the page is not redrawn
-        if (aiHasKey()) await setUiPref("android_ai_status", status);
+        // Failed verification never overwrites the state of an already saved key.
+        // The stored credential remains until the user explicitly confirms Delete.
         refresh();
         return;
       }

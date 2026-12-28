@@ -142,15 +142,6 @@ svg.i.big { inline-size: 40px; block-size: 40px; stroke-width: 1.6; }
 @keyframes drift2 { to { transform: translate3d(-220px, 40px, 0) scale(0.85); } }
 @keyframes drift3 { to { transform: translate3d(140px, 70px, 0) scale(1.35); } }
 
-<<<<<<< HEAD
-/* ---------------- splash ---------------- */
-.sl-bg { fill: url(#g-acc); }
-.sl-arrow { fill: #fff; animation: arrowDrop 1.1s .25s cubic-bezier(.3, 1.2, .5, 1) both; transform-origin: 50% 40%; }
-.sl-bar { fill: #fff; opacity: .9; transform-origin: 50% 50%; animation: barGrow .6s .55s ease-out both; }
-@keyframes arrowDrop { 0% { transform: translateY(-34px); opacity: 0; } 60% { opacity: 1; } 100% { transform: none; } }
-@keyframes barGrow { from { transform: scaleX(0); } }
-@keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } }
-=======
 /* ---------------- NDM brand / splash ---------------- */
 :root[data-theme="dark"] .mark-light { display: none !important; }
 :root:not([data-theme="dark"]) .mark-dark { display: none !important; }
@@ -185,7 +176,6 @@ svg.i.big { inline-size: 40px; block-size: 40px; stroke-width: 1.6; }
 @keyframes orbitSpin { to { rotate: 360deg; } }
 @keyframes progressRun { to { transform: scaleX(1); } }
 @keyframes splashOut { to { opacity: 0; visibility: hidden; transform: scale(1.025); } }
->>>>>>> 172c419a325f74a7cea1e88bde0e98ad16220e13
 
 /* ---------------- brand strip ---------------- */
 .brand-strip {

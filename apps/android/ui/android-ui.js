@@ -2002,7 +2002,10 @@ const aiRequestHistory = (history) => {
         rec.close(); phone.aiDeleteKey();
         for (const k of ["android_ai_status", "android_ai_models", "android_ai_model"]) await setUiPref(k, k === "android_ai_models" ? [] : "");
         await setUiPref("android_ai_on", false);
-        try { localStorage.removeItem(HIST_KEY); } catch { /* nothing stored */ }
+        try {
+          localStorage.removeItem(CHATS_KEY);
+          localStorage.removeItem(LEGACY_HIST_KEY);
+        } catch { /* nothing stored */ }
         renderSettings(); toast(t("ai_deleted"));
       };
     };

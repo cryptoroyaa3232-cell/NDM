@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="window_bg">#FFF4F5FA</color>
+<<<<<<< HEAD
     <color name="launcher_bg">#FFFFFFFF</color>
+=======
+    <color name="brand_green">#FF00D889</color>
+    <color name="brand_mint">#FF32FFB2</color>
+>>>>>>> 172c419a325f74a7cea1e88bde0e98ad16220e13
 </resources>

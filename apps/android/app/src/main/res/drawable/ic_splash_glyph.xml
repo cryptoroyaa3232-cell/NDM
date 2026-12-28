@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="1024" android:viewportHeight="1024">
+    <path android:name="sweep" android:fillAlpha="0" android:pathData="M204,333 C298,269 404,211 511,185 C635,156 756,207 820,288 C872,354 869,448 833,540 C784,665 664,757 472,832 C620,789 721,700 773,594 C819,501 825,391 774,329 C719,265 623,226 527,245 C424,264 318,305 204,333 Z">
+      <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="180" android:startY="170" android:endX="850" android:endY="840" android:startColor="#FF00F0A0" android:endColor="#FF00A978"/></aapt:attr>
+    </path>
+    <group android:name="trails" android:alpha="0">
+      <path android:fillColor="#FF32FFB2" android:pathData="M211,390 C211,375 223,364 238,364 H363 C379,364 390,376 388,391 C387,405 377,415 362,415 H236 C221,415 210,404 211,390 Z"/>
+      <path android:fillColor="#FF19EAA0" android:pathData="M164,465 C164,450 176,439 191,439 H291 C306,439 316,451 315,466 C314,480 303,490 289,490 H189 C174,490 163,479 164,465 Z"/>
+    </group>
+    <path android:name="arrow" android:fillAlpha="0" android:pathData="M458,300 C460,282 476,270 494,273 L555,282 C575,285 587,301 585,321 L565,505 L623,513 C646,516 654,540 636,557 L535,654 C520,669 499,667 485,652 L390,546 C372,526 385,502 410,504 L459,509 Z">
+      <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="390" android:startY="270" android:endX="650" android:endY="670" android:startColor="#FF34FFB2" android:endColor="#FF00B77C"/></aapt:attr>
+    </path>
+    <path android:name="highlight" android:fillColor="@android:color/transparent" android:strokeColor="#FFD5FFC0" android:strokeAlpha="0" android:strokeWidth="8" android:strokeLineCap="round"
+        android:pathData="M477,301 C481,294 488,291 497,293 L548,300"/>
+</vector>

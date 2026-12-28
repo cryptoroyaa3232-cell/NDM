@@ -32,6 +32,7 @@ ignore = [
     "RUSTSEC-2026-0370", # zvariant (unmaintained)
     "RUSTSEC-2026-0371", # zbus_names (unmaintained)
     "RUSTSEC-2026-0372", # zvariant_derive (unmaintained)
+    "RUSTSEC-2026-0717", # tao 0.35.3: X11 raw display handle null dereference; Linux/BSD only, not shipped targets
 ]
 
 [output]

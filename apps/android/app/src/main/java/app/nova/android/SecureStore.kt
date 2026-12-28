@@ -43,7 +43,7 @@ object SecureStore {
 
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
-            KeyGenParameterSpec.Builder(ALIAS, KeyGenParameterSpec.PURPOSE_ENCRYPT or KeyGenParameterSpec.PURPOSE_DECRYPT)
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256)
@@ -53,17 +53,22 @@ object SecureStore {
     }
 
     /** Save only a key the user has just verified. Commit synchronously and verify a read-back before reporting success. */
-    fun save(c: Context, plain: String): Boolean = try {
-        if (plain.isBlank()) return false
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, keyForSave()) }
-        val encrypted = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-        val saved = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            .putString("ct", Base64.encodeToString(encrypted, Base64.NO_WRAP))
-            .commit()
-        saved && load(c) == plain
-    } catch (_: Exception) {
-        false
+    fun save(c: Context, plain: String): Boolean {
+        return try {
+            if (plain.isBlank()) {
+                false
+            } else {
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, keyForSave()) }
+                val encrypted = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+                val saved = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putString("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+                    .putString("ct", Base64.encodeToString(encrypted, Base64.NO_WRAP))
+                    .commit()
+                saved && load(c) == plain
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /**

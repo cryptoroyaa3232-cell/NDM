@@ -69,7 +69,7 @@ object Updates {
         work.enqueueUniquePeriodicWork(WORK_PERIODIC, ExistingPeriodicWorkPolicy.KEEP, periodic)
     }
 
-    fun notifyAvailable(context: Context, release: GithubApkRelease): Boolean {
+    internal fun notifyAvailable(context: Context, release: GithubApkRelease): Boolean {
         ensureChannel(context)
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) return false

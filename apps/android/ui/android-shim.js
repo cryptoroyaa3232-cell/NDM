@@ -80,6 +80,7 @@
     setTaskFolder: (id, sub) => safe(() => host.setTaskFolder(id, sub || ""), undefined),
     aiSaveKey: (k) => safe(() => host.aiSaveKey(String(k)), false),
     aiHasKey: () => safe(() => host.aiHasKey(), false),
+    aiKeyNeedsReentry: () => safe(() => host.aiKeyNeedsReentry(), false),
     aiDeleteKey: () => safe(() => host.aiDeleteKey(), undefined),
     setKeepOn: (on) => safe(() => host.setKeepScreenOn(!!on), undefined),
     setNotifyDone: (on) => safe(() => host.setNotifyDone(!!on), undefined),

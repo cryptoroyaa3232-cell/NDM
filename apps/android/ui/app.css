@@ -343,7 +343,38 @@ textarea { inline-size: 100%; block-size: auto; padding: 12px 14px; resize: none
 .sg-f { font-size: 12px; color: var(--ink-3); flex: 1; }
 .ring-spin.sm { inline-size: 16px; block-size: 16px; border-width: 2px; display: inline-block; vertical-align: middle; }
 .btn.sm { min-block-size: 32px; padding: 0 12px; font-size: 13px; }
-.sheet.chat { max-block-size: 94%; }
+.sheet.chat { max-block-size: 94%; min-block-size: min(80dvh, 760px); display: flex; flex-direction: column; overflow: hidden; }
+.sheet.chat .ai-head { flex: none; gap: 10px; padding-block: 4px 10px; border-block-end: 1px solid var(--line); }
+.ai-head-main { display: flex; flex-direction: column; min-inline-size: 0; gap: 2px; }
+.ai-head-main .s-title { margin: 0; }
+.ai-model-line { color: var(--ink-3); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-head-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.ai-head-actions .btn { min-block-size: 36px; padding-inline: 10px; font-size: 12px; }
+.sheet.chat .ai-context { flex: none; display: flex; align-items: center; gap: 6px; min-block-size: 32px; padding-block: 5px; color: var(--ink-3); font-size: 11.5px; }
+.sheet.chat .ai-log { flex: 1 1 auto; min-block-size: 80px; max-block-size: none; overflow-y: auto; overscroll-behavior: contain; padding: 10px 2px; }
+.ai-empty { display: flex; flex-direction: column; gap: 12px; padding: 14px 4px; }
+.ai-empty-title { font-size: 16px; font-weight: 750; line-height: 1.5; }
+.ai-quick-list { display: flex; flex-direction: column; gap: 7px; }
+.ai-quick { width: 100%; justify-content: flex-start; text-align: start; white-space: normal; line-height: 1.45; }
+.ai-message-tools { display: flex; justify-content: flex-end; gap: 6px; margin-block-start: 7px; }
+.ai-message-tools button { border: 0; background: transparent; color: var(--ink-3); font-size: 11px; padding: 2px 6px; }
+.ai-followups { display: flex; flex-direction: column; gap: 6px; margin-block-start: 10px; padding-block-start: 8px; border-block-start: 1px solid var(--line); }
+.ai-followups-label { font-size: 11px; font-weight: 700; color: var(--ink-3); }
+.ai-followup { inline-size: 100%; justify-content: flex-start; text-align: start; white-space: normal; font-size: 12px; line-height: 1.45; padding: 7px 10px; min-block-size: 34px; }
+.sheet.chat .ai-busy { flex: none; margin-block: 4px; }
+.sheet.chat .ai-in { flex: none; align-items: flex-end; padding-block: 7px 2px; border-block-start: 1px solid var(--line); }
+.sheet.chat .ai-in textarea { min-block-size: 44px; max-block-size: 132px; line-height: 1.45; overflow-y: auto; resize: none; }
+.sheet.chat .ai-note { flex: none; margin: 3px 0 0; }
+.ai-history-list { display: flex; flex-direction: column; gap: 8px; max-block-size: 68vh; overflow-y: auto; }
+.ai-history-item { width: 100%; display: flex; flex-direction: column; align-items: stretch; gap: 5px; padding: 12px 13px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); text-align: start; }
+.ai-history-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ai-history-title { font-size: 13.5px; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-history-date { flex: none; color: var(--ink-3); font-size: 10.5px; }
+.ai-history-preview { color: var(--ink-2); font-size: 12px; line-height: 1.45; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ai-free-box { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface-2); font-size: 12.5px; line-height: 1.55; }
+.ai-free-box b { display: block; margin-block-end: 4px; }
+.ai-key-note { font-size: 12px; line-height: 1.55; }
+.ai-box .link { min-block-size: 36px; display: inline-flex; align-items: center; }
 
 /* ---- multi-network dashboard ---- */
 .n-wifi { --net: var(--accent); } .n-mobile { --net: #f0a030; } .n-ethernet { --net: #4c8dff; } .n-vpn { --net: #b06cff; } .n-old { --net: var(--ink-3); }

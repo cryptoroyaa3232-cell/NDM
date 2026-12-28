@@ -182,7 +182,7 @@ async fn chat_retries_transient_gemini_503_and_then_succeeds() {
         if count.fetch_add(1, Ordering::SeqCst) < 2 {
             (503, json!({ "error": { "code": 503, "message": "This model is currently experiencing high demand.", "status": "UNAVAILABLE" } }).to_string())
         } else {
-            answer(&json!({ "reply": "ok", "actions": [] }).to_string())
+            answer(&json!({ "reply": "ok", "actions": [], "suggestions": ["Show retry options"] }).to_string())
         }
     }).await;
     let r = ai(&m).chat(
@@ -192,6 +192,7 @@ async fn chat_retries_transient_gemini_503_and_then_succeeds() {
         None,
     ).await.unwrap();
     assert_eq!(r.reply, "ok");
+    assert_eq!(r.suggestions, ["Show retry options"]);
     assert_eq!(m.requests().len(), 3, "two 503 responses should be retried before success");
 }
 
@@ -226,7 +227,7 @@ async fn a_dead_network_is_a_network_error() {
 async fn chat_sends_only_a_redacted_list_and_drops_actions_it_should_not_run() {
     let m = mock(0, |_| {
         answer(
-            &json!({ "reply": "Resume it.", "actions": [
+            &json!({ "reply": "Resume it.", "suggestions": ["How can I retry this file?", "Should I lower connections?", "", "How can I retry this file?", "A question that must be omitted"], "actions": [
         { "kind": "resume", "id": "t1", "label": "Resume" },
         { "kind": "resume", "id": "made-up", "label": "Ghost" },
         { "kind": "set_connections", "value": 8, "label": "8 connections" },
@@ -247,6 +248,7 @@ async fn chat_sends_only_a_redacted_list_and_drops_actions_it_should_not_run() {
         .await
         .unwrap();
     assert_eq!(r.reply, "Resume it.");
+    assert_eq!(r.suggestions, ["How can I retry this file?", "Should I lower connections?"]);
     let kinds: Vec<_> = r.actions.iter().map(|a| (a.kind.as_str(), a.id.as_deref(), a.value)).collect();
     assert_eq!(
         kinds,

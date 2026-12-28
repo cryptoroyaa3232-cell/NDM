@@ -128,10 +128,7 @@ impl Gemini {
         // Rebuild the request each time because reqwest::RequestBuilder is consumed by send().
         const MAX_503_RETRIES: u32 = 3;
         for attempt in 0..=MAX_503_RETRIES {
-            let req = (self.client)()
-                .post(&url)
-                .header("content-type", "application/json")
-                .body(bytes.clone());
+            let req = (self.client)().post(&url).header("content-type", "application/json").body(bytes.clone());
             let (code, text) = match self.send(req, key, GENERATE_TIMEOUT, cancel).await {
                 Ok(response) => response,
                 Err(e)

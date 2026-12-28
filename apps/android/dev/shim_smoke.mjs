@@ -13,7 +13,7 @@ vc.on('jsdomError', (e) => errors.push('jsdomError: ' + (e.detail?.stack || e.me
 vc.on('error', (e) => errors.push('console.error: ' + e));
 const htmlSource = fs.readFileSync(`${ui}/index.html`, 'utf8');
 const cssSource = fs.readFileSync(`${ui}/app.css`, 'utf8');
-const html = htmlSource.replace(/<script src="[^"]+"><\\/script>/g, '');
+const html = htmlSource.replace(/<script src="[^"]+"><\/script>/g, '');
 const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: vc, url: 'http://127.0.0.1/index.html' });
 const w = dom.window;
 w.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} });

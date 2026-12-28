@@ -473,11 +473,15 @@ impl Ai {
             for item in items {
                 let Some(raw) = item.as_str() else { continue };
                 let suggestion = clip(raw.trim(), 140);
-                if suggestion.is_empty() || suggestions.iter().any(|existing: &String| existing.eq_ignore_ascii_case(&suggestion)) {
+                if suggestion.is_empty()
+                    || suggestions.iter().any(|existing: &String| existing.eq_ignore_ascii_case(&suggestion))
+                {
                     continue;
                 }
                 suggestions.push(suggestion);
-                if suggestions.len() == 3 { break; }
+                if suggestions.len() == 3 {
+                    break;
+                }
             }
         }
         Ok(ChatReply { reply, actions: clean_actions(&v["actions"], &known), suggestions })

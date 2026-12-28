@@ -9,7 +9,9 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 pub const DEFAULT_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
-const TIMEOUT: Duration = Duration::from_secs(60);
+// Model discovery should fail fast; generation gets longer because the model must reason and produce a response.
+const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(30);
+const GENERATE_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ModelInfo {
@@ -58,12 +60,13 @@ impl Gemini {
         &self,
         req: reqwest::RequestBuilder,
         key: &str,
+        timeout: Duration,
         cancel: &CancellationToken,
     ) -> Result<(u16, String), AiError> {
         let fut = async {
             let resp = req
                 .header("x-goog-api-key", key.trim())
-                .timeout(TIMEOUT)
+                .timeout(timeout)
                 .send()
                 .await
                 .map_err(|e| from_transport(&e))?;
@@ -80,8 +83,14 @@ impl Gemini {
     /// The models this key can use for text generation (names come from Google, so new ones appear by themselves).
     pub async fn list_models(&self, key: &str, cancel: &CancellationToken) -> Result<Vec<ModelInfo>, AiError> {
         check_key(key)?;
-        let (code, body) =
-            self.send((self.client)().get(format!("{}/models?pageSize=200", self.base)), key, cancel).await?;
+        let (code, body) = self
+            .send(
+                (self.client)().get(format!("{}/models?pageSize=200", self.base)),
+                key,
+                MODEL_LIST_TIMEOUT,
+                cancel,
+            )
+            .await?;
         if code != 200 {
             let mut e = from_http(code, &body);
             e.message = scrub(&e.message, key);
@@ -120,7 +129,7 @@ impl Gemini {
             .map_err(|_| AiError::new(AiStatus::BadRequest, "the request could not be built"))?;
         let url = format!("{}/models/{}:generateContent", self.base, model);
         let req = (self.client)().post(url).header("content-type", "application/json").body(bytes);
-        let (code, text) = self.send(req, key, cancel).await?;
+        let (code, text) = self.send(req, key, GENERATE_TIMEOUT, cancel).await?;
         if code != 200 {
             let mut e = from_http(code, &text);
             e.message = scrub(&e.message, key);

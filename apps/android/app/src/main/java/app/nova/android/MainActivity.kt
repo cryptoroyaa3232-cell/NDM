@@ -334,13 +334,27 @@ class MainActivity : Activity(), Bridge.Listener {
             }
             var call = (verdict as BridgeGuard.Verdict.Pass).call
             val checked = call.args
-            // AI calls get the key from the secure store here; the page never holds it after saving.
-            if (cmd.startsWith("ai_") && cmd != "ai_cancel" && cmd != "ai_duplicates" && cmd != "ai_link_signals") {
+            // The page never receives a saved key. Only network AI operations need it; key verification
+            // always uses the value the user just entered in Settings.
+            if (cmd == "ai_chat" || cmd == "ai_link" || cmd == "ai_task" || cmd == "ai_categorize") {
                 try {
                     val a = JSONObject(checked.ifBlank { "{}" })
-                    if (a.optString("api_key").isBlank()) SecureStore.load(this@MainActivity)?.let { a.put("api_key", it) }
+                    if (a.optString("api_key").isBlank()) {
+                        val storedKey = SecureStore.load(this@MainActivity)
+                        if (storedKey != null) {
+                            a.put("api_key", storedKey)
+                        } else if (SecureStore.hasStoredCiphertext(this@MainActivity)) {
+                            val failure = JSONObject()
+                                .put("code", "ai_key_unavailable")
+                                .put("message", "The encrypted API key is still stored, but Android Keystore cannot decrypt it. Re-enter a verified key in AI settings; no network error deletes the saved key.")
+                                .put("message_fa", "اطلاعات رمزگذاری‌شدهٔ کلید هنوز روی گوشی است، اما Android Keystore نمی‌تواند آن را بخواند. کلید را دوباره در تنظیمات AI وارد و تأیید کن؛ خطاهای شبکه کلید را حذف نمی‌کنند.")
+                            Bridge.onResult(callId, false, failure.toString())
+                            return
+                        }
+                    }
                     call = call.withArgs(a.toString())
                 } catch (_: Exception) {
+                    // Let the validated request reach the normal error path; never clear credentials here.
                 }
             }
             // A proxy password typed into the address goes to the Keystore first. If the phone cannot store it
@@ -410,13 +424,20 @@ class MainActivity : Activity(), Bridge.Listener {
             false
         }
 
-        /** Stores the API key encrypted in the Android Keystore. False if the phone could not do it. */
+        /** Stores a newly verified API key encrypted in Android Keystore. */
         @JavascriptInterface
         fun aiSaveKey(key: String): Boolean = BridgeGuard.validApiKey(key) && SecureStore.save(this@MainActivity, key.trim())
 
+        /** True only when the encrypted key can be decrypted and used. */
         @JavascriptInterface
         fun aiHasKey(): Boolean = SecureStore.has(this@MainActivity)
 
+        /** True when ciphertext remains but its Keystore key is unavailable; nothing is deleted. */
+        @JavascriptInterface
+        fun aiKeyNeedsReentry(): Boolean =
+            SecureStore.hasStoredCiphertext(this@MainActivity) && !SecureStore.has(this@MainActivity)
+
+        /** Called only after the user confirms the Delete key action in Settings. */
         @JavascriptInterface
         fun aiDeleteKey() {
             SecureStore.delete(this@MainActivity)

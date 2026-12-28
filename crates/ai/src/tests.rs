@@ -1,5 +1,6 @@
 use super::*;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -171,6 +172,27 @@ async fn google_errors_become_clear_statuses_and_never_echo_the_key() {
         assert_eq!(r.status, want, "HTTP {code}");
         assert!(!r.message.contains(KEY), "the key must not come back in a message: {}", r.message);
     }
+}
+
+#[tokio::test]
+async fn chat_retries_transient_gemini_503_and_then_succeeds() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&attempts);
+    let m = mock(0, move |_| {
+        if count.fetch_add(1, Ordering::SeqCst) < 2 {
+            (503, json!({ "error": { "code": 503, "message": "This model is currently experiencing high demand.", "status": "UNAVAILABLE" } }).to_string())
+        } else {
+            answer(&json!({ "reply": "ok", "actions": [] }).to_string())
+        }
+    }).await;
+    let r = ai(&m).chat(
+        &params(),
+        "retry-503",
+        vec![Msg { role: "user".into(), text: "hello".into() }],
+        None,
+    ).await.unwrap();
+    assert_eq!(r.reply, "ok");
+    assert_eq!(m.requests().len(), 3, "two 503 responses should be retried before success");
 }
 
 #[tokio::test]

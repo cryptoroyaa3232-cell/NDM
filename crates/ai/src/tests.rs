@@ -173,7 +173,6 @@ async fn google_errors_become_clear_statuses_and_never_echo_the_key() {
     }
 }
 
-
 #[tokio::test]
 async fn a_region_restriction_is_not_misreported_as_an_invalid_key() {
     let body = json!({ "error": { "code": 403, "message": "This location is not supported for the API use.", "status": "PERMISSION_DENIED" } }).to_string();

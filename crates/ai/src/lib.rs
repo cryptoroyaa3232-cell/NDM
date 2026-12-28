@@ -17,8 +17,8 @@ use redact::{clip, redact_url};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio_util::sync::CancellationToken;
 
 pub use error::AiStatus as Status;
@@ -317,9 +317,7 @@ impl Ai {
     }
 
     fn start(&self, id: &str) -> Result<RequestLease<'_>, AiError> {
-        if !id.is_empty()
-            && (id.len() > 80 || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
-        {
+        if !id.is_empty() && (id.len() > 80 || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))) {
             return Err(AiError::new(AiStatus::BadRequest, "the request id is not valid"));
         }
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
@@ -352,7 +350,14 @@ impl Ai {
     pub async fn verify(&self, key: &str, request_id: &str) -> VerifyResult {
         let lease = match self.start(request_id) {
             Ok(lease) => lease,
-            Err(e) => return VerifyResult { status: e.status, message: e.message, models: Vec::new(), default_model: None },
+            Err(e) => {
+                return VerifyResult {
+                    status: e.status,
+                    message: e.message,
+                    models: Vec::new(),
+                    default_model: None,
+                };
+            }
         };
         let r = self.gemini.list_models(key, lease.token()).await;
         drop(lease);
@@ -381,48 +386,48 @@ impl Ai {
     }
 
     
-/// Normalizes chat history before it is sent to Gemini.
-/// Failed UI bubbles are excluded by the caller; consecutive user messages are merged so a retry
-/// does not create an invalid Gemini role sequence.
-fn normalize_history(history: Vec<Msg>) -> Result<Vec<Content>, AiError> {
-    // Collect newest first, then discard oldest turns if the overall prompt budget is reached.
-    let mut recent: Vec<Msg> = history.into_iter().rev().take(20).collect();
-    for message in &mut recent {
-        message.text = clip(&message.text, 2_500);
-    }
-    let mut total_chars: usize = recent.iter().map(|m| m.text.chars().count()).sum();
-    while total_chars > 18_000 {
-        let Some(oldest) = recent.pop() else { break };
-        total_chars = total_chars.saturating_sub(oldest.text.chars().count());
-    }
-    recent.reverse();
-    let mut contents: Vec<Content> = Vec::new();
-    for message in recent {
-        if message.role != "user" && message.role != "model" {
-            continue;
+    /// Normalizes chat history before it is sent to Gemini.
+    /// Failed UI bubbles are excluded by the caller; consecutive user messages are merged so a retry
+    /// does not create an invalid Gemini role sequence.
+    fn normalize_history(history: Vec<Msg>) -> Result<Vec<Content>, AiError> {
+        // Collect newest first, then discard oldest turns if the overall prompt budget is reached.
+        let mut recent: Vec<Msg> = history.into_iter().rev().take(20).collect();
+        for message in &mut recent {
+            message.text = clip(&message.text, 2_500);
         }
-        let text = message.text;
-        if text.trim().is_empty() {
-            continue;
+        let mut total_chars: usize = recent.iter().map(|m| m.text.chars().count()).sum();
+        while total_chars > 18_000 {
+            let Some(oldest) = recent.pop() else { break };
+            total_chars = total_chars.saturating_sub(oldest.text.chars().count());
         }
-        let role = if message.role == "model" { "model" } else { "user" };
-        if contents.is_empty() && role != "user" {
-            continue;
+        recent.reverse();
+        let mut contents: Vec<Content> = Vec::new();
+        for message in recent {
+            if message.role != "user" && message.role != "model" {
+                continue;
+            }
+            let text = message.text;
+            if text.trim().is_empty() {
+                continue;
+            }
+            let role = if message.role == "model" { "model" } else { "user" };
+            if contents.is_empty() && role != "user" {
+                continue;
+            }
+            if let Some(last) = contents.last_mut()
+                && last.role == role
+            {
+                last.text.push_str("\n\n");
+                last.text.push_str(&text);
+            } else {
+                contents.push(Content { role, text });
+            }
         }
-        if let Some(last) = contents.last_mut()
-            && last.role == role
-        {
-            last.text.push_str("\n\n");
-            last.text.push_str(&text);
-        } else {
-            contents.push(Content { role, text });
+        if contents.last().is_none_or(|message| message.role != "user") {
+            return Err(AiError::new(AiStatus::BadRequest, "there is no new question to answer"));
         }
+        Ok(contents)
     }
-    if contents.last().is_none_or(|message| message.role != "user") {
-        return Err(AiError::new(AiStatus::BadRequest, "there is no new question to answer"));
-    }
-    Ok(contents)
-}
 
 /// The assistant. `ctx` is the user's download list, only when they allowed sharing it.
     pub async fn chat(
@@ -432,7 +437,7 @@ fn normalize_history(history: Vec<Msg>) -> Result<Vec<Content>, AiError> {
         history: Vec<Msg>,
         ctx: Option<Context>,
     ) -> Result<ChatReply, AiError> {
-        let mut contents = normalize_history(history)?;
+        let mut contents = Self::normalize_history(history)?;
         let mut known = HashSet::new();
         if let Some(c) = &ctx {
             let list: Vec<Value> = c.downloads.iter().take(60).map(download_json).collect();
@@ -544,7 +549,6 @@ fn normalize_history(history: Vec<Msg>) -> Result<Vec<Content>, AiError> {
             .collect())
     }
 }
-
 
 #[cfg(test)]
 mod request_lifecycle_tests {

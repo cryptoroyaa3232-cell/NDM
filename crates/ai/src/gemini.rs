@@ -84,12 +84,7 @@ impl Gemini {
     pub async fn list_models(&self, key: &str, cancel: &CancellationToken) -> Result<Vec<ModelInfo>, AiError> {
         check_key(key)?;
         let (code, body) = self
-            .send(
-                (self.client)().get(format!("{}/models?pageSize=200", self.base)),
-                key,
-                MODEL_LIST_TIMEOUT,
-                cancel,
-            )
+            .send((self.client)().get(format!("{}/models?pageSize=200", self.base)), key, MODEL_LIST_TIMEOUT, cancel)
             .await?;
         if code != 200 {
             let mut e = from_http(code, &body);
@@ -162,7 +157,10 @@ fn answer_text(body: &str) -> Result<String, AiError> {
     let candidate = &v["candidates"][0];
     match candidate["finishReason"].as_str().unwrap_or("") {
         "MAX_TOKENS" => {
-            return Err(AiError::new(AiStatus::BadAnswer, "the answer reached the model output limit; ask a shorter question"));
+            return Err(AiError::new(
+                AiStatus::BadAnswer,
+                "the answer reached the model output limit; ask a shorter question",
+            ));
         }
         "SAFETY" | "RECITATION" => {
             return Err(AiError::new(AiStatus::BadAnswer, "the model could not provide this answer"));

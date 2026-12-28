@@ -168,7 +168,6 @@ mod tests {
         assert_eq!(d["data"][0]["reason"], "same_link");
     }
 
-
     #[tokio::test]
     async fn cancel_requires_a_request_id_and_is_a_normal_result() {
         let a = ai();

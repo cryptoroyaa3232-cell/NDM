@@ -85,11 +85,7 @@ pub fn from_transport(e: &reqwest::Error) -> AiError {
         if let Some(url) = e.url() {
             detail = detail.replace(url.as_str(), "[URL redacted]");
         }
-        let message = if detail.is_empty() || detail == kind {
-            kind.to_string()
-        } else {
-            format!("{kind}: {detail}")
-        };
+        let message = if detail.is_empty() || detail == kind { kind.to_string() } else { format!("{kind}: {detail}") };
         AiError::new(AiStatus::NetworkError, message)
     }
 }

@@ -10,13 +10,8 @@
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowSplashScreenBackground">@color/window_bg</item>
-<<<<<<< HEAD
-        <!-- No system icon: the page plays the whole launch animation, the same on every Android version. -->
-        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
-=======
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_animated</item>
         <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
         <item name="android:windowSplashScreenAnimationDuration">1050</item>
->>>>>>> 172c419a325f74a7cea1e88bde0e98ad16220e13
     </style>
 </resources>

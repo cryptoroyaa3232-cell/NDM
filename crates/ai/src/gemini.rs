@@ -213,8 +213,16 @@ fn answer_text(body: &str) -> Result<String, AiError> {
     Ok(text)
 }
 
-/// The model to preselect: the newest "flash" model (fast and cheap), else the first one.
+/// Prefer the current low-cost/free-tier models when this key's project exposes them.
+/// Only models returned by Google's models.list response are selectable.
 pub fn pick_default(models: &[ModelInfo]) -> Option<String> {
+    const PREFERRED: &[&str] = &["gemini-3.8-flash", "gemini-3.5-flash-lite"];
+    for preferred in PREFERRED {
+        if let Some(model) = models.iter().find(|m| m.id == *preferred) {
+            return Some(model.id.clone());
+        }
+    }
+
     fn version(id: &str) -> Vec<u32> {
         id.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect()
     }
@@ -234,15 +242,20 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_plain_flash_model_is_preselected() {
+    fn free_tier_flash_models_are_preferred_when_the_project_exposes_them() {
         let list = [
             m("gemini-2.5-pro"),
-            m("gemini-2.5-flash"),
             m("gemini-3.5-flash"),
             m("gemini-3.5-flash-lite"),
-            m("gemini-3.6-flash-preview"),
+            m("gemini-3.8-flash"),
+            m("gemini-3.9-flash-preview"),
         ];
-        assert_eq!(pick_default(&list).as_deref(), Some("gemini-3.5-flash"));
+        assert_eq!(pick_default(&list).as_deref(), Some("gemini-3.8-flash"));
+        assert_eq!(
+            pick_default(&[m("gemini-3.5-flash"), m("gemini-3.5-flash-lite")]).as_deref(),
+            Some("gemini-3.5-flash-lite")
+        );
+        assert_eq!(pick_default(&[m("gemini-3.5-flash")]).as_deref(), Some("gemini-3.5-flash"));
         assert_eq!(pick_default(&[m("gemini-2.5-pro")]).as_deref(), Some("gemini-2.5-pro"));
         assert_eq!(pick_default(&[]), None);
     }

@@ -285,9 +285,11 @@ impl Downloader {
     /// Do not use this client for arbitrary URLs.
     pub fn ai_http_client(&self) -> Result<Client, DownloadError> {
         let net = self.net.lock().map_err(|_| DownloadError::Protocol("network settings poisoned".into()))?;
-        let provider = self.proxy_auth.read().map_err(|_| {
-            DownloadError::Protocol("proxy credential source poisoned".into())
-        })?.clone();
+        let provider = self
+            .proxy_auth
+            .read()
+            .map_err(|_| DownloadError::Protocol("proxy credential source poisoned".into()))?
+            .clone();
         let auth = match (&net.proxy, provider) {
             (Some(_), Some(provider)) => provider
                 .credentials()
@@ -304,8 +306,8 @@ impl Downloader {
             .redirect(redirect::Policy::none());
 
         if let Some(p) = net.proxy.as_deref() {
-            let mut proxy = reqwest::Proxy::all(p)
-                .map_err(|e| DownloadError::InvalidUrl(format!("bad proxy address: {e}")))?;
+            let mut proxy =
+                reqwest::Proxy::all(p).map_err(|e| DownloadError::InvalidUrl(format!("bad proxy address: {e}")))?;
             if let Some(a) = auth.as_ref() {
                 proxy = proxy.basic_auth(&a.username, &a.password);
             }

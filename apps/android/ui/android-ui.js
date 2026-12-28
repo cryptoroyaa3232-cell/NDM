@@ -120,7 +120,7 @@
     n.innerHTML = `${icon("info")}<div class="n-text"><b>${esc(text)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</div>
       ${actions.map((a, i) => `<button type="button" class="n-act" data-i="${i}">${esc(a.label)}</button>`).join("")}
       <button type="button" class="n-x" aria-label="${esc(t("close"))}">${icon("x")}</button>`;
-    $(".n-act", n).forEach((b) => (b.onclick = () => {
+    $$(".n-act", n).forEach((b) => (b.onclick = () => {
       try { actions[Number(b.dataset.i)].run(); } finally { dismiss(); }
     }));
     $(".n-x", n).onclick = dismiss;

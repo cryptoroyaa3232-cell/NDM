@@ -185,12 +185,10 @@ async fn chat_retries_transient_gemini_503_and_then_succeeds() {
             answer(&json!({ "reply": "ok", "actions": [], "suggestions": ["Show retry options"] }).to_string())
         }
     }).await;
-    let r = ai(&m).chat(
-        &params(),
-        "retry-503",
-        vec![Msg { role: "user".into(), text: "hello".into() }],
-        None,
-    ).await.unwrap();
+    let r = ai(&m)
+        .chat(&params(), "retry-503", vec![Msg { role: "user".into(), text: "hello".into() }], None)
+        .await
+        .unwrap();
     assert_eq!(r.reply, "ok");
     assert_eq!(r.suggestions, ["Show retry options"]);
     assert_eq!(m.requests().len(), 3, "two 503 responses should be retried before success");

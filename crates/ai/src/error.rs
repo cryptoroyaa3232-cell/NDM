@@ -64,9 +64,11 @@ pub fn from_transport(e: &reqwest::Error) -> AiError {
     if e.is_timeout() {
         AiError::new(AiStatus::Timeout, "the request took too long")
     } else {
-        // reqwest's text can include the full URL; it never includes the key (the key travels in a header), but
-        // only the kind of failure is kept anyway.
+        // Keep the underlying transport cause so Android can distinguish DNS, TLS and socket failures.
+        // Strip the URL first; the API key is sent only in a header and must never appear in diagnostics.
         let kind = if e.is_connect() { "could not connect" } else { "network error" };
-        AiError::new(AiStatus::NetworkError, kind)
+        let detail = e.without_url().to_string();
+        let message = if detail.is_empty() { kind.to_string() } else { format!("{kind}: {detail}") };
+        AiError::new(AiStatus::NetworkError, message)
     }
 }

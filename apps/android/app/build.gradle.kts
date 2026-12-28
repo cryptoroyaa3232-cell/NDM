@@ -16,6 +16,11 @@ android {
     namespace = "app.nova.android"
     compileSdk = 35
 
+    // Android Gradle Plugin 8 disables BuildConfig generation unless explicitly enabled.
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "app.nova.android"
         minSdk = 29 // Android 10: MediaStore.Downloads lets us save without storage permissions

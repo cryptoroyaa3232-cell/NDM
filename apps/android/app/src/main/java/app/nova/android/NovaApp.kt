@@ -7,6 +7,8 @@ class NovaApp : Application() {
         super.onCreate()
         instance = this
         Notices.ensureChannels(this)
+        Updates.ensureChannel(this)
+        Updates.schedule(this)
     }
 
     companion object {

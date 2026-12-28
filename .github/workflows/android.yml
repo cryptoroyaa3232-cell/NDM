@@ -153,4 +153,5 @@ jobs:
           fail_on_unmatched_files: true
           body: |
             Build from commit ${{ github.sha }}.
-            Android APK and Windows installer are attached as they complete.
+            Android versionCode: ${{ github.run_number }}
+            The Android APK is attached to this release.

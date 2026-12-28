@@ -97,6 +97,7 @@ class MainActivity : Activity(), Bridge.Listener {
             WindowInsetsCompat.CONSUMED
         }
         remember(intent)
+        handleUpdateIntent(intent)
     }
 
     /**
@@ -126,6 +127,7 @@ class MainActivity : Activity(), Bridge.Listener {
     override fun onResume() {
         super.onResume()
         Tracker.panelEnabled = true
+        resumePendingUpdateInstall()
         if (!started) startBackend() else if (Tracker.isAttached) Tracker.refresh()
         js("window.__nova && window.__nova.notice('notifications', null)")
     }
@@ -163,7 +165,94 @@ class MainActivity : Activity(), Bridge.Listener {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         remember(intent)
+        handleUpdateIntent(intent)
+    }
+
+    /** A notification tap starts the system installer only after validating the downloaded APK. */
+    private fun handleUpdateIntent(i: Intent?) {
+        if (i?.action != ACTION_INSTALL_UPDATE) return
+        val path = i.getStringExtra(EXTRA_UPDATE_PATH) ?: return
+        val versionCode = i.getLongExtra(EXTRA_UPDATE_VERSION_CODE, -1L)
+        val prefs = getSharedPreferences(Updates.PREFS, MODE_PRIVATE)
+        prefs.edit()
+            .putString(KEY_PENDING_UPDATE_PATH, path)
+            .putLong(KEY_PENDING_UPDATE_VERSION, versionCode)
+            .putBoolean(KEY_WAITING_INSTALL_PERMISSION, false)
+            .apply()
+        installPendingUpdate()
+    }
+
+    private fun resumePendingUpdateInstall() {
+        val prefs = getSharedPreferences(Updates.PREFS, MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_WAITING_INSTALL_PERMISSION, false)) return
+        if (Build.VERSION.SDK_INT >= 26 && packageManager.canRequestPackageInstalls()) {
+            prefs.edit().putBoolean(KEY_WAITING_INSTALL_PERMISSION, false).apply()
+            installPendingUpdate()
+        }
+    }
+
+    private fun installPendingUpdate() {
+        val prefs = getSharedPreferences(Updates.PREFS, MODE_PRIVATE)
+        val path = prefs.getString(KEY_PENDING_UPDATE_PATH, null) ?: return
+        val versionCode = prefs.getLong(KEY_PENDING_UPDATE_VERSION, -1L)
+        val apk = File(path)
+        if (versionCode <= BuildConfig.VERSION_CODE.toLong() || !UpdateApkVerifier.verify(this, apk, versionCode)) {
+            prefs.edit()
+                .remove(KEY_PENDING_UPDATE_PATH)
+                .remove(KEY_PENDING_UPDATE_VERSION)
+                .putBoolean(KEY_WAITING_INSTALL_PERMISSION, false)
+                .apply()
+            Toast.makeText(this, "فایل به‌روزرسانی معتبر نیست یا با امضای NDM مطابقت ندارد", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            if (prefs.getBoolean(KEY_WAITING_INSTALL_PERMISSION, false)) return
+            prefs.edit().putBoolean(KEY_WAITING_INSTALL_PERMISSION, true).apply()
+            try {
+                val settings = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCE, Uri.parse("package:" + packageName))
+                startActivityForResult(settings, REQ_INSTALL_PERMISSION)
+            } catch (_: Exception) {
+                prefs.edit().putBoolean(KEY_WAITING_INSTALL_PERMISSION, false).apply()
+                Toast.makeText(this, "اجازه نصب برنامه از NDM را در تنظیمات فعال کن", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+
+        val uri = try {
+            FileProvider.getUriForFile(this, packageName + ".files", apk)
+        } catch (_: Exception) {
+            Toast.makeText(this, "دسترسی به فایل به‌روزرسانی ممکن نیست", Toast.LENGTH_LONG).show()
+            return
+        }
+        prefs.edit()
+            .remove(KEY_PENDING_UPDATE_PATH)
+            .remove(KEY_PENDING_UPDATE_VERSION)
+            .putBoolean(KEY_WAITING_INSTALL_PERMISSION, false)
+            .apply()
+        val install = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            startActivity(install)
+        } catch (_: Exception) {
+            Toast.makeText(this, "نصاب اندروید در دسترس نیست", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("Use the system settings result to continue update installation")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_INSTALL_PERMISSION) return
+        val prefs = getSharedPreferences(Updates.PREFS, MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_WAITING_INSTALL_PERMISSION, false).apply()
+        if (Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls()) {
+            installPendingUpdate()
+        } else {
+            Toast.makeText(this, "برای نصب آپدیت، اجازه نصب برنامه از این منبع را فعال کن", Toast.LENGTH_LONG).show()
+        }
     }
 
     /** A link shared to Nova ("Share" or a tapped link) opens the add dialog with it filled in. */
@@ -495,7 +584,14 @@ class MainActivity : Activity(), Bridge.Listener {
     }
 
     companion object {
+        const val ACTION_INSTALL_UPDATE = "app.nova.android.INSTALL_UPDATE"
+        const val EXTRA_UPDATE_PATH = "update_apk_path"
+        const val EXTRA_UPDATE_VERSION_CODE = "update_version_code"
         private const val REQ_NOTIFICATIONS = 7
+        private const val REQ_INSTALL_PERMISSION = 8
+        private const val KEY_PENDING_UPDATE_PATH = "pending_update_path"
+        private const val KEY_PENDING_UPDATE_VERSION = "pending_update_version"
+        private const val KEY_WAITING_INSTALL_PERMISSION = "waiting_install_permission"
         private var current: WeakReference<MainActivity>? = null
 
         /** Closes the screen from outside (the panel's Exit button). */

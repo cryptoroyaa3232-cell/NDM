@@ -40,8 +40,19 @@ struct Rid {
 }
 
 pub async fn command(ai: &Ai, cmd: &str, a: Value) -> Option<Value> {
-    Some(match run(ai, cmd, a).await {
-        Ok(v) | Err(v) => v,
+    // The Rust client has its own request deadline; this outer bound guarantees that a native
+    // bridge call always completes even if a future gets stuck outside the HTTP operation.
+    let deadline = match cmd {
+        "ai_verify" => std::time::Duration::from_secs(40),
+        "ai_chat" | "ai_link" | "ai_task" | "ai_categorize" => std::time::Duration::from_secs(130),
+        _ => std::time::Duration::from_secs(8),
+    };
+    Some(match tokio::time::timeout(deadline, run(ai, cmd, a)).await {
+        Ok(Ok(v)) | Ok(Err(v)) => v,
+        Err(_) => err(nova_ai::error::AiError::new(
+            nova_ai::error::AiStatus::Timeout,
+            "the AI request exceeded its operation deadline",
+        )),
     })
 }
 
@@ -155,6 +166,16 @@ mod tests {
         assert!(r["data"].as_array().unwrap().iter().any(|s| s["code"] == "ip_host"));
         let d = command(&a, "ai_duplicates", json!({ "items": [{ "id": "1", "title": "a.zip", "url": "https://h/a" }, { "id": "2", "title": "b.zip", "url": "https://h/a?x=1" }] })).await.unwrap();
         assert_eq!(d["data"][0]["reason"], "same_link");
+    }
+
+
+    #[tokio::test]
+    async fn cancel_requires_a_request_id_and_is_a_normal_result() {
+        let a = ai();
+        let r = command(&a, "ai_cancel", json!({ "request_id": "r123" })).await.unwrap();
+        assert_eq!(r["ok"], true);
+        let bad = command(&a, "ai_cancel", json!({})).await.unwrap();
+        assert_eq!(bad["status"], "bad_request");
     }
 
     #[tokio::test]

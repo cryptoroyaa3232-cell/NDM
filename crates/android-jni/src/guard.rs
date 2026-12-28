@@ -156,6 +156,7 @@ const GRAB_OPTIONS: &[Field] = &[
 ];
 
 const AI_FIELDS: &[Field] = &[opt("api_key", Ty::Str(512))];
+const AI_CANCEL_FIELDS: &[Field] = &[req("request_id", Ty::Id)];
 
 /// The complete list. Anything not here does not exist.
 const COMMANDS: &[Spec] = &[
@@ -198,7 +199,7 @@ const COMMANDS: &[Spec] = &[
     page("ai_link", Args::Bounded(AI_FIELDS)),
     page("ai_task", Args::Bounded(AI_FIELDS)),
     page("ai_categorize", Args::Bounded(AI_FIELDS)),
-    page("ai_cancel", Args::None),
+    page("ai_cancel", Args::Fields(AI_CANCEL_FIELDS)),
     page("ai_duplicates", Args::Bounded(&[])),
     page("ai_link_signals", Args::Bounded(&[])),
     // Kotlin only: hands the proxy password from the Keystore to the core's memory.

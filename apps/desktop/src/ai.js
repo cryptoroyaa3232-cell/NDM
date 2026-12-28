@@ -12,6 +12,16 @@ let aiSeq = 0;
 const aiRid = () => `r${Date.now().toString(36)}${++aiSeq}`;
 const aiConnected = () => aiOn() && aiKeyPresent && !!aiModel();
 const aiErr = (status) => (t("ai_err_" + status) !== "ai_err_" + status ? t("ai_err_" + status) : t("ai_err_bad_request"));
+const aiErrorText = (result) => {
+  const status = result && result.status || "bad_request";
+  const title = aiErr(status);
+  const detail = String(result && result.message || "")
+    .replace(/AIza[A-Za-z0-9_-]{16,}/g, "[API key hidden]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 240);
+  return detail && !title.includes(detail) ? title + "\n" + detail : title;
+};
 
 async function aiRefreshKey() {
   try { aiKeyPresent = !!(await invoke("ai_key_has")); } catch { aiKeyPresent = false; }
@@ -20,8 +30,28 @@ async function aiRefreshKey() {
 /** One AI call. Always resolves to {ok, data} or {ok:false, status, message}; the key is never part of it. */
 async function aiCall(cmd, args, rid = aiRid()) {
   try { return await invoke("ai_call", { cmd, args: { model: aiModel(), lang: state.lang, request_id: rid, ...args } }); }
-  catch (e) { return { ok: false, status: "network_error", message: errText(e) }; }
+  catch (e) {
+    return {
+      ok: false,
+      status: e && e.code === "timeout" ? "timeout" : "network_error",
+      message: String(e && (e.message || e.message_fa) || errText(e)),
+    };
+  }
 }
+
+const aiRequestHistory = (history) => {
+  let lastCompletedReply = -1;
+  for (let i = 0; i < history.length; i++) {
+    const message = history[i];
+    if (message && message.role === "model" && !message.err) lastCompletedReply = i;
+  }
+  const completed = history.slice(0, lastCompletedReply + 1)
+    .filter((message) => message && !message.err && (message.role === "user" || message.role === "model"));
+  const pending = history.slice(lastCompletedReply + 1)
+    .filter((message) => message && !message.err && message.role === "user");
+  if (pending.length) completed.push(pending[pending.length - 1]);
+  return completed.slice(-20).map(({ role, text }) => ({ role, text }));
+};
 
 const SIG_LEVEL = { high: "bad", warn: "warn", info: "" };
 const sigChips = (list) => (list || []).map((x) => `<span class="chip ${SIG_LEVEL[x.level] || ""}">${esc(t("sig_" + x.code))}</span>`).join("");
@@ -90,7 +120,13 @@ async function renderAiPane(pane) {
     const typed = key.value.trim();
     ver.disabled = true; msg.hidden = false; msg.className = "msg-line"; msg.textContent = t("ai_checking");
     let r;
-    try { r = await invoke("ai_call", { cmd: "ai_verify", args: { api_key: typed, request_id: aiRid() } }); } catch (e) { r = { ok: false, status: "network_error", message: errText(e) }; }
+    try { r = await invoke("ai_call", { cmd: "ai_verify", args: { api_key: typed, request_id: aiRid() } }); } catch (e) {
+      r = {
+        ok: false,
+        status: e && e.code === "timeout" ? "timeout" : "network_error",
+        message: String(e && (e.message || e.message_fa) || errText(e)),
+      };
+    }
     const status = r.ok ? r.data.status : r.status;
     if (r.ok && status === "connected") {
       try { await invoke("ai_key_save", { key: typed }); } catch (e) { msg.className = "msg-line bad"; msg.textContent = `${t("ai_store_failed")} ${errText(e)}`; refresh(); return; }
@@ -101,7 +137,7 @@ async function renderAiPane(pane) {
       key.value = "";
       toast(t("ai_connected"));
     } else {
-      msg.className = "msg-line bad"; msg.textContent = aiErr(status);   // stays visible: the pane is not redrawn
+      msg.className = "msg-line bad"; msg.textContent = aiErrorText({ status, message: (r.ok ? r.data.message : r.message) || "" });   // stays visible: the pane is not redrawn
       if (aiKeyPresent) await setUiPref("aiStatus", status);
       refresh();
       return;
@@ -138,8 +174,10 @@ async function openAiChat() {
     $("#ais-go").onclick = () => { closeDialog($("#dlg-ai-confirm")); openOptions("ai"); };
     return;
   }
-  let hist = aiLoadHist();
+  let hist = aiLoadHist().filter((m) => m && (m.role === "user" || m.role === "model") && typeof m.text === "string").slice(-40);
   let busyId = "";
+  let epoch = 0;
+  let disposed = false;
   $("#ai-body").innerHTML = `<div class="ai-head"><h2 class="dlg-title">${icon("sparkle")} ${esc(t("ai_title"))}</h2><button type="button" class="ghost" id="ai-clear">${icon("trash")}<span>${esc(t("ai_clear"))}</span></button></div>
     <div id="ai-log" class="ai-log"></div>
     <div id="ai-busy" class="msg-line busy" hidden>${esc(t("ai_thinking"))} <button type="button" class="ghost" id="ai-stop">${esc(t("ai_stop"))}</button></div>
@@ -147,38 +185,141 @@ async function openAiChat() {
     <p class="row-desc ai-note" style="max-inline-size:none">${esc(t(aiShare() ? "ai_note_shared" : "ai_note_private"))}</p>
     ${dlgBtns(btn("ai-close", "ghost", t("close")))}`;
   openDialog($("#dlg-ai"));
+  const dialog = $("#dlg-ai");
+  dialog.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    if (!disposed) {
+      disposed = true;
+      cancelActive();
+      closeDialog(dialog);
+    }
+  });
+  dialog.addEventListener("close", () => {
+    if (!disposed) {
+      disposed = true;
+      cancelActive();
+    }
+  });
   const log = $("#ai-log"), input = $("#ai-text"), busyBox = $("#ai-busy");
+  const sendButton = $("#ai-send"), stopButton = $("#ai-stop");
+  const setBusy = (on) => { busyBox.hidden = !on; sendButton.disabled = on; stopButton.disabled = !on; };
   const draw = () => {
     if (!hist.length) {
       log.innerHTML = `<p class="note">${esc(t("ai_hello"))}</p><div class="chips">${[1, 2, 3, 4].map((i) => `<button type="button" class="chip pick" data-q="${i}">${esc(t("ai_q" + i))}</button>`).join("")}</div>`;
       return;
     }
-    log.innerHTML = hist.map((m, i) => `<div class="msg ${m.role}${m.err ? " err" : ""}" dir="auto">${esc(m.text)}${m.role === "model" && i === hist.length - 1 ? `<div class="ai-actions">${aiActionButtons(m.actions)}</div>` : ""}${m.retry ? `<button type="button" class="ghost" id="ai-retry">${esc(t("ai_retry"))}</button>` : ""}</div>`).join("");
+    log.innerHTML = hist.map((m, i) => {
+      const actions = !m.err && Array.isArray(m.actions) && m.actions.length
+        ? `<div class="ai-actions">${aiActionButtons(m.actions)}</div>`
+        : "";
+      const retry = m.err && m.retry && i === hist.length - 1
+        ? `<button type="button" class="ghost" data-ai-retry="1">${esc(t("ai_retry"))}</button>`
+        : "";
+      return `<div class="msg ${m.role}${m.err ? " err" : ""}" data-message-index="${i}" dir="auto">${esc(m.text)}${actions}${retry}</div>`;
+    }).join("");
     log.scrollTop = log.scrollHeight;
   };
+  const persist = () => aiSaveHist(hist);
+  const cancelActive = () => {
+    const active = busyId;
+    if (!active) return;
+    busyId = "";
+    epoch++;
+    setBusy(false);
+    invoke("ai_call", { cmd: "ai_cancel", args: { request_id: active } }).catch(() => {});
+  };
   const send = async (text) => {
-    if (busyId) return;
-    hist = hist.filter((m) => !m.err);
-    if (text) hist.push({ role: "user", text });
-    aiSaveHist(hist); draw();
-    busyId = aiRid(); busyBox.hidden = false; $("#ai-send").disabled = true;
-    const r = await aiCall("ai_chat", { history: hist.slice(-12).map(({ role, text: x }) => ({ role, text: x })), context: aiContext() }, busyId);
-    busyId = ""; busyBox.hidden = true; $("#ai-send").disabled = false;
-    if (r.ok) hist.push({ role: "model", text: r.data.reply, actions: r.data.actions || [] });
-    else hist.push({ role: "model", err: true, text: r.status === "cancelled" ? t("ai_err_cancelled") : aiErr(r.status), retry: r.status !== "cancelled" && r.status !== "invalid_key" });
-    aiSaveHist(hist.filter((m) => !m.err)); draw();
+    if (busyId || disposed) return;
+    if (text) {
+      hist.push({ role: "user", text });
+    } else {
+      const last = hist[hist.length - 1];
+      if (!last || !last.err || !last.retry) return;
+      last.retry = false;
+    }
+    hist = hist.slice(-40);
+    persist();
+    draw();
+
+    const requestId = aiRid();
+    const requestEpoch = epoch;
+    busyId = requestId;
+    setBusy(true);
+    let result;
+    try {
+      const history = aiRequestHistory(hist);
+      result = await aiCall("ai_chat", { history, context: aiContext() }, requestId);
+    } catch (e) {
+      result = { ok: false, status: "network_error", message: errText(e) };
+    } finally {
+      if (busyId === requestId) {
+        busyId = "";
+        setBusy(false);
+      }
+    }
+    if (disposed || requestEpoch !== epoch) return;
+    if (result && result.ok && typeof result.data?.reply === "string" && result.data.reply.trim()) {
+      hist.push({ role: "model", text: result.data.reply.trim(), actions: Array.isArray(result.data.actions) ? result.data.actions : [] });
+    } else {
+      const failure = result && result.ok
+        ? { status: "bad_answer", message: "The service returned an empty answer" }
+        : result || { status: "network_error", message: "" };
+      hist.push({
+        role: "model",
+        err: true,
+        text: aiErrorText(failure),
+        retry: !["cancelled", "invalid_key"].includes(failure.status),
+      });
+    }
+    hist = hist.slice(-40);
+    persist();
+    draw();
   };
-  const submit = () => { const v = input.value.trim(); if (!v) return; input.value = ""; send(v); };
-  $("#ai-send").onclick = submit;
-  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } });
-  $("#ai-stop").onclick = () => { if (busyId) invoke("ai_call", { cmd: "ai_cancel", args: { request_id: busyId } }).catch(() => {}); };
-  $("#ai-clear").onclick = () => { hist = []; aiSaveHist(hist); draw(); toast(t("ai_cleared")); };
-  $("#ai-close").onclick = () => { if (busyId) invoke("ai_call", { cmd: "ai_cancel", args: { request_id: busyId } }).catch(() => {}); closeDialog($("#dlg-ai")); };
+  const submit = () => {
+    const value = input.value.trim();
+    if (!value || busyId) return;
+    input.value = "";
+    send(value);
+  };
+  sendButton.onclick = submit;
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      submit();
+    }
+  });
+  stopButton.onclick = () => {
+    if (!busyId) return;
+    stopButton.disabled = true;
+    invoke("ai_call", { cmd: "ai_cancel", args: { request_id: busyId } }).catch(() => { if (!disposed) stopButton.disabled = false; });
+  };
+  $("#ai-clear").onclick = () => {
+    cancelActive();
+    hist = [];
+    persist();
+    draw();
+    toast(t("ai_cleared"));
+  };
+  const closeChat = () => {
+    if (disposed) return;
+    disposed = true;
+    cancelActive();
+    closeDialog($("#dlg-ai"));
+  };
+  $("#ai-close").onclick = closeChat;
   log.onclick = (e) => {
-    const q = e.target.closest("[data-q]"); if (q) return send(t("ai_q" + q.dataset.q));
-    if (e.target.closest("#ai-retry")) return send("");
-    const a = e.target.closest(".ai-act"); if (a) aiConfirmAction(hist[hist.length - 1].actions[Number(a.dataset.i)]);
+    const quick = e.target.closest("[data-q]");
+    if (quick) return send(t("ai_q" + quick.dataset.q));
+    if (e.target.closest("[data-ai-retry]")) return send("");
+    const actionButton = e.target.closest(".ai-act");
+    if (actionButton) {
+      const message = e.target.closest("[data-message-index]");
+      const item = message && hist[Number(message.dataset.messageIndex)];
+      const action = item && item.actions && item.actions[Number(actionButton.dataset.i)];
+      if (action) aiConfirmAction(action);
+    }
   };
+  setBusy(false);
   draw();
   setTimeout(() => input.focus(), 60);
 }
@@ -195,7 +336,7 @@ async function aiTaskHelp(task) {
   const r = await aiCall("ai_task", { task: taskInfo(task), settings: (aiContext() || {}).settings }, rid);
   const box = $("#th");
   if (!box) return;
-  if (!r.ok) { box.className = "msg-line bad"; box.textContent = aiErr(r.status); return; }
+  if (!r.ok) { box.className = "msg-line bad"; box.textContent = aiErrorText(r); return; }
   box.className = "";
   box.innerHTML = `<p dir="auto">${esc(r.data.explanation)}</p>${r.data.steps.length ? `<div class="opt-group-title">${esc(t("ai_steps"))}</div><ol class="steps" dir="auto">${r.data.steps.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>` : ""}<div class="ai-actions">${aiActionButtons(r.data.actions)}</div>`;
   box.onclick = (e) => { const a = e.target.closest(".ai-act"); if (a) aiConfirmAction(r.data.actions[Number(a.dataset.i)]); };
@@ -211,7 +352,7 @@ async function aiSuggest(tasks) {
   const r = await aiCall("ai_categorize", { items: tasks.slice(0, 40).map((x) => ({ id: x.id, name: x.title, url: x.source_url, size: x.total ?? null })) }, rid);
   const box = $("#sg");
   if (!box) return;
-  if (!r.ok) { box.className = "msg-line bad"; box.textContent = aiErr(r.status); return; }
+  if (!r.ok) { box.className = "msg-line bad"; box.textContent = aiErrorText(r); return; }
   box.className = "";
   box.innerHTML = r.data.map((x) => `<div class="sg-row"><b dir="auto">${esc(x.suggested_name)}</b><span class="chip">${esc(t("cat_" + x.category))}</span><span class="ltr sg-f">${esc(x.folder || "")}</span><button type="button" class="ghost" data-copy="${esc(x.suggested_name)}">${esc(t("ai_copy_name"))}</button></div>`).join("") || `<p class="note">${esc(t("dup_none"))}</p>`;
   box.onclick = (e) => { const b = e.target.closest("[data-copy]"); if (b) { copyText(b.dataset.copy); } };
@@ -251,7 +392,7 @@ async function aiLinkBlock(result) {
     const r = await aiCall("ai_link", { url: result.url, probe: { name: result.name, size: result.size ?? null, mime: "" } });
     run.disabled = false;
     if (!out.isConnected) return;
-    if (!r.ok) { out.innerHTML = `<span class="bad">${esc(aiErr(r.status))}</span>`; return; }
+    if (!r.ok) { out.innerHTML = `<span class="bad">${esc(aiErrorText(r))}</span>`; return; }
     const d = r.data;
     out.innerHTML = `<div>${riskChip(d.risk)}<span class="chip">${esc(t("cat_" + d.category))}</span></div><b dir="auto">${esc(d.suggested_name)}</b>
       ${d.reasons.length ? `<ul class="steps" dir="auto">${d.reasons.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}${d.note ? `<p class="row-desc" dir="auto">${esc(d.note)}</p>` : ""}

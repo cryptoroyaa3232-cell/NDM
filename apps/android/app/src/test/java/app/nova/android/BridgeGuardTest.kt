@@ -47,6 +47,9 @@ class BridgeGuardTest {
         pass("9", "grab_queue", """{"id":"g1","indexes":[0,1,2],"subfolder":true}""")
         pass("10", "ai_chat", """{"model":"m","history":[{"role":"user","text":"hi"}],"context":{"a":1}}""")
         pass("10", "ai_verify", """{"api_key":"${"k".repeat(30)}","request_id":"r1"}""")
+        pass("10", "ai_cancel", """{"request_id":"r1"}""")
+        assertEquals("bad_arguments", code("10", "ai_cancel", "{}"))
+        assertEquals("bad_arguments", code("10", "ai_cancel", """{"request_id":"r1","extra":true}"""))
     }
 
     @Test

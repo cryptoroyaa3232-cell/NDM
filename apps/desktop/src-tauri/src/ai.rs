@@ -37,7 +37,14 @@ pub(crate) fn make(downloader: Arc<nova_download_core::Downloader>) -> AiState {
     };
     #[cfg(not(windows))]
     let vault: Box<dyn KeyVault> = Box::new(NoVault);
-    AiState { ai: nova_ai::Ai::new(Arc::new(move || downloader.http_client()), None), vault }
+    let ai_downloader = Arc::clone(&downloader);
+    AiState {
+        ai: nova_ai::Ai::new(
+            Arc::new(move || ai_downloader.ai_http_client().unwrap_or_else(|_| ai_downloader.http_client())),
+            None,
+        ),
+        vault,
+    }
 }
 
 /// Runs one `ai_*` command. A missing key is added from the vault; the page never sends it after the first check.

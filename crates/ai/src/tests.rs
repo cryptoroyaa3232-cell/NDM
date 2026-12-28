@@ -147,7 +147,7 @@ async fn google_errors_become_clear_statuses_and_never_echo_the_key() {
         (
             403,
             json!({ "error": { "code": 403, "message": "denied", "status": "PERMISSION_DENIED" } }),
-            AiStatus::InvalidKey,
+            AiStatus::PermissionDenied,
         ),
         (
             429,
@@ -171,6 +171,15 @@ async fn google_errors_become_clear_statuses_and_never_echo_the_key() {
         assert_eq!(r.status, want, "HTTP {code}");
         assert!(!r.message.contains(KEY), "the key must not come back in a message: {}", r.message);
     }
+}
+
+
+#[tokio::test]
+async fn a_region_restriction_is_not_misreported_as_an_invalid_key() {
+    let body = json!({ "error": { "code": 403, "message": "This location is not supported for the API use.", "status": "PERMISSION_DENIED" } }).to_string();
+    let m = mock(0, move |_| (403, body.clone())).await;
+    let r = ai(&m).verify(KEY, "region-test").await;
+    assert_eq!(r.status, AiStatus::RegionRestricted);
 }
 
 #[tokio::test]

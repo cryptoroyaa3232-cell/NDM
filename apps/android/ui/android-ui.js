@@ -836,7 +836,7 @@
       const r = await aiCall("ai_link", { url: u, probe });
       aiBtn.disabled = false;
       if (rec.closed) return;
-      if (!r.ok) { box.innerHTML = `<span class="bad">${esc(aiErr(r.status))}</span>`; return; }
+      if (!r.ok) { box.innerHTML = `<span class="bad">${esc(aiErrorText(r))}</span>`; return; }
       const d = r.data;
       box.innerHTML = `<div>${riskChip(d.risk)}<span class="chip">${esc(t("cat_" + d.category))}</span></div><b dir="auto">${esc(d.suggested_name)}</b>
         ${d.reasons.length ? `<ul class="steps" dir="auto">${d.reasons.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}${d.note ? `<p class="note" dir="auto">${esc(d.note)}</p>` : ""}
@@ -1471,12 +1471,42 @@
   let aiSeq = 0;
   const aiRid = () => `r${Date.now().toString(36)}${++aiSeq}`;
   const aiErr = (status) => t("ai_err_" + status) !== "ai_err_" + status ? t("ai_err_" + status) : t("ai_err_bad_request");
+  const aiErrorText = (result) => {
+    const status = result && result.status || "bad_request";
+    const title = aiErr(status);
+    const detail = String(result && result.message || "")
+      .replace(/AIza[A-Za-z0-9_-]{16,}/g, "[API key hidden]")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 240);
+    return detail && !title.includes(detail) ? title + "\n" + detail : title;
+  };
 
-  /** One AI call. Always resolves to {ok, data} or {ok:false, status, message}; the key is never part of it. */
+  /** One AI call. The API key never enters page storage. */
   async function aiCall(cmd, args, rid = aiRid()) {
     try { return await invoke(cmd, { model: aiModel(), lang: state.lang, request_id: rid, ...args }); }
-    catch (e) { return { ok: false, status: "network_error", message: errText(e) }; }
+    catch (e) {
+      return {
+        ok: false,
+        status: e && e.code === "timeout" ? "timeout" : "network_error",
+        message: String(e && (e.message || e.message_fa) || errText(e)),
+      };
+    }
   }
+
+const aiRequestHistory = (history) => {
+  let lastCompletedReply = -1;
+  for (let i = 0; i < history.length; i++) {
+    const message = history[i];
+    if (message && message.role === "model" && !message.err) lastCompletedReply = i;
+  }
+  const completed = history.slice(0, lastCompletedReply + 1)
+    .filter((message) => message && !message.err && (message.role === "user" || message.role === "model"));
+  const pending = history.slice(lastCompletedReply + 1)
+    .filter((message) => message && !message.err && message.role === "user");
+  if (pending.length) completed.push(pending[pending.length - 1]);
+  return completed.slice(-20).map(({ role, text }) => ({ role, text }));
+};
 
   const SIG_LEVEL = { high: "bad", warn: "warn", info: "" };
   const sigChips = (list) => (list || []).map((x) => `<span class="chip ${SIG_LEVEL[x.level] || ""}">${esc(t("sig_" + x.code))}</span>`).join("");
@@ -1529,45 +1559,139 @@
 
   function openAiChat() {
     if (!aiConnected()) return openAiSetup();
-    let hist = loadHist();
+    let hist = loadHist().filter((m) => m && (m.role === "user" || m.role === "model") && typeof m.text === "string").slice(-40);
     let busyId = "";
+    let epoch = 0;
+    let disposed = false;
     const rec = openSheet(`<div class="ai-head"><h3 class="s-title">${icon("sparkle")} ${esc(t("ai_title"))}</h3><button type="button" class="round sm" id="ai-clear" aria-label="${esc(t("ai_clear"))}" title="${esc(t("ai_clear"))}">${icon("trash")}</button></div>
       <div id="ai-log" class="ai-log"></div>
       <div id="ai-busy" class="s-msg busy" hidden><span class="ring-spin sm"></span> ${esc(t("ai_thinking"))} <button type="button" class="btn ghost sm" id="ai-stop">${esc(t("ai_stop"))}</button></div>
       <div class="ai-in"><textarea id="ai-text" rows="1" dir="auto" placeholder="${esc(t("ai_ph"))}"></textarea><button type="button" class="round sm primary" id="ai-send" aria-label="${esc(t("ai_send"))}">${icon("check")}</button></div>
-      <p class="note dim ai-note">${esc(t(aiShare() ? "ai_note_shared" : "ai_note_private"))}</p>`, { cls: "tall chat", onClose: () => { if (busyId) invoke("ai_cancel", { request_id: busyId }).catch(() => {}); } });
-    const log = $("#ai-log", rec.body), input = $("#ai-text", rec.body), busyBox = $("#ai-busy", rec.body);
+      <p class="note dim ai-note">${esc(t(aiShare() ? "ai_note_shared" : "ai_note_private"))}</p>`, {
+        cls: "tall chat",
+        onClose: () => {
+          disposed = true;
+          epoch++;
+          const active = busyId;
+          busyId = "";
+          if (active) invoke("ai_cancel", { request_id: active }).catch(() => {});
+        },
+      });
+    const log = $("#ai-log", rec.body), input = $("#ai-text", rec.body);
+    const busyBox = $("#ai-busy", rec.body), sendButton = $("#ai-send", rec.body), stopButton = $("#ai-stop", rec.body);
+    const setBusy = (on) => {
+      busyBox.hidden = !on;
+      sendButton.disabled = on;
+      stopButton.disabled = !on;
+    };
     const draw = () => {
       if (!hist.length) {
         log.innerHTML = `<p class="note">${esc(t("ai_hello"))}</p><div class="chips">${[1, 2, 3, 4].map((i) => `<button type="button" class="chip pick" data-q="${i}">${esc(t("ai_q" + i))}</button>`).join("")}</div>`;
         return;
       }
-      log.innerHTML = hist.map((m, i) => `<div class="msg ${m.role}${m.err ? " err" : ""}" dir="auto">${esc(m.text)}${m.role === "model" && i === hist.length - 1 ? `<div class="ai-actions">${actionButtons(m.actions)}</div>` : ""}${m.retry ? `<button type="button" class="btn ghost sm" id="ai-retry">${esc(t("ai_retry"))}</button>` : ""}</div>`).join("");
+      log.innerHTML = hist.map((m, i) => {
+        const actions = !m.err && Array.isArray(m.actions) && m.actions.length
+          ? `<div class="ai-actions">${actionButtons(m.actions)}</div>`
+          : "";
+        const retry = m.err && m.retry && i === hist.length - 1
+          ? `<button type="button" class="btn ghost sm" data-ai-retry="1">${esc(t("ai_retry"))}</button>`
+          : "";
+        return `<div class="msg ${m.role}${m.err ? " err" : ""}" data-message-index="${i}" dir="auto">${esc(m.text)}${actions}${retry}</div>`;
+      }).join("");
       log.scrollTop = log.scrollHeight;
     };
+    const persist = () => saveHist(hist);
     const send = async (text) => {
-      if (busyId) return;
-      hist = hist.filter((m) => !m.err);
-      if (text) hist.push({ role: "user", text });
-      saveHist(hist); draw();
-      busyId = aiRid(); busyBox.hidden = false; $("#ai-send", rec.body).disabled = true;
-      const r = await aiCall("ai_chat", { history: hist.filter((m) => !m.err).slice(-12).map(({ role, text: x }) => ({ role, text: x })), context: aiContext() }, busyId);
-      busyId = ""; busyBox.hidden = true; $("#ai-send", rec.body).disabled = false;
-      if (rec.closed) return;
-      if (r.ok) hist.push({ role: "model", text: r.data.reply, actions: r.data.actions || [] });
-      else hist.push({ role: "model", err: true, text: r.status === "cancelled" ? t("ai_err_cancelled") : aiErr(r.status), retry: r.status !== "cancelled" && r.status !== "invalid_key" });
-      saveHist(hist.filter((m) => !m.err)); draw();
+      if (busyId || disposed) return;
+      if (text) {
+        hist.push({ role: "user", text });
+      } else {
+        const last = hist[hist.length - 1];
+        if (!last || !last.err || !last.retry) return;
+        last.retry = false;
+      }
+      hist = hist.slice(-40);
+      persist();
+      draw();
+
+      const requestId = aiRid();
+      const requestEpoch = epoch;
+      busyId = requestId;
+      setBusy(true);
+      let result;
+      try {
+        const history = aiRequestHistory(hist);
+        result = await aiCall("ai_chat", { history, context: aiContext() }, requestId);
+      } catch (e) {
+        result = { ok: false, status: "network_error", message: errText(e) };
+      } finally {
+        if (busyId === requestId) {
+          busyId = "";
+          setBusy(false);
+        }
+      }
+      if (disposed || requestEpoch !== epoch) return;
+      if (result && result.ok && typeof result.data?.reply === "string" && result.data.reply.trim()) {
+        hist.push({ role: "model", text: result.data.reply.trim(), actions: Array.isArray(result.data.actions) ? result.data.actions : [] });
+      } else {
+        const failure = result && result.ok
+          ? { status: "bad_answer", message: "The service returned an empty answer" }
+          : result || { status: "network_error", message: "" };
+        hist.push({
+          role: "model",
+          err: true,
+          text: aiErrorText(failure),
+          retry: !["cancelled", "invalid_key"].includes(failure.status),
+        });
+      }
+      hist = hist.slice(-40);
+      persist();
+      draw();
     };
-    const submit = () => { const v = input.value.trim(); if (!v) return; input.value = ""; send(v); };
-    $("#ai-send", rec.body).onclick = submit;
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } });
-    $("#ai-stop", rec.body).onclick = () => { if (busyId) invoke("ai_cancel", { request_id: busyId }).catch(() => {}); };
-    $("#ai-clear", rec.body).onclick = () => { hist = []; saveHist(hist); draw(); toast(t("ai_cleared")); };
-    log.addEventListener("click", (e) => {
-      const q = e.target.closest("[data-q]"); if (q) return send(t("ai_q" + q.dataset.q));
-      if (e.target.closest("#ai-retry")) return send("");
-      const a = e.target.closest(".ai-act"); if (a) { const last = hist[hist.length - 1]; confirmAction(last.actions[Number(a.dataset.i)], () => {}); }
+    const submit = () => {
+      const value = input.value.trim();
+      if (!value || busyId) return;
+      input.value = "";
+      send(value);
+    };
+    sendButton.onclick = submit;
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        submit();
+      }
     });
+    stopButton.onclick = () => {
+      if (!busyId) return;
+      stopButton.disabled = true;
+      invoke("ai_cancel", { request_id: busyId }).catch(() => { if (!disposed) stopButton.disabled = false; });
+    };
+    $("#ai-clear", rec.body).onclick = () => {
+      const active = busyId;
+      if (active) {
+        busyId = "";
+        epoch++;
+        setBusy(false);
+        invoke("ai_cancel", { request_id: active }).catch(() => {});
+      }
+      hist = [];
+      persist();
+      draw();
+      toast(t("ai_cleared"));
+    };
+    log.addEventListener("click", (e) => {
+      const quick = e.target.closest("[data-q]");
+      if (quick) return send(t("ai_q" + quick.dataset.q));
+      if (e.target.closest("[data-ai-retry]")) return send("");
+      const actionButton = e.target.closest(".ai-act");
+      if (actionButton) {
+        const message = e.target.closest("[data-message-index]");
+        const item = message && hist[Number(message.dataset.messageIndex)];
+        const action = item && item.actions && item.actions[Number(actionButton.dataset.i)];
+        if (action) confirmAction(action, () => {});
+      }
+    });
+    setBusy(false);
     draw();
   }
 
@@ -1580,7 +1704,7 @@
     const r = await aiCall("ai_task", { task: taskInfo(task), settings: (aiContext() || {}).settings }, rid);
     if (rec.closed) return;
     const box = $("#th", rec.body);
-    if (!r.ok) { box.className = "s-msg bad"; box.textContent = aiErr(r.status); return; }
+    if (!r.ok) { box.className = "s-msg bad"; box.textContent = aiErrorText(r); return; }
     box.className = ""; box.innerHTML = `<p dir="auto">${esc(r.data.explanation)}</p>${r.data.steps.length ? `<label class="lbl">${esc(t("ai_steps"))}</label><ol class="steps" dir="auto">${r.data.steps.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>` : ""}<div class="ai-actions">${actionButtons(r.data.actions)}</div>`;
     box.addEventListener("click", (e) => { const a = e.target.closest(".ai-act"); if (a) confirmAction(r.data.actions[Number(a.dataset.i)]); });
   }
@@ -1593,7 +1717,7 @@
     const r = await aiCall("ai_categorize", { items: tasks.slice(0, 40).map((x) => ({ id: x.id, name: x.title, url: x.source_url, size: x.total ?? null })) }, rid);
     if (rec.closed) return;
     const box = $("#sg", rec.body);
-    if (!r.ok) { box.className = "s-msg bad"; box.textContent = aiErr(r.status); return; }
+    if (!r.ok) { box.className = "s-msg bad"; box.textContent = aiErrorText(r); return; }
     box.className = "";
     box.innerHTML = r.data.map((x) => { const tk = state.tasks.get(x.id); return `<div class="sg-row"><b dir="auto">${esc(x.suggested_name || (tk && tk.title))}</b><span class="chip">${esc(t("cat_" + (x.category === "music" ? "music" : x.category)))}</span><span class="ltr sg-f">${esc(folderLabel(x.folder))}</span>${tk && tk.status !== "done" ? `<button type="button" class="btn ghost sm" data-ap="${esc(x.id)}" data-f="${esc(x.folder)}">${esc(t("ai_apply_folder"))}</button>` : ""}</div>`; }).join("") || `<p class="note">${esc(t("dup_none"))}</p>`;
     box.onclick = (e) => { const b = e.target.closest("[data-ap]"); if (!b) return; phone.setTaskFolder(b.dataset.ap, b.dataset.f ? `${saveBase()}/${b.dataset.f}` : ""); b.disabled = true; toast(t("ai_done")); };
@@ -1642,7 +1766,11 @@
     ver.onclick = async () => {
       const typed = key.value.trim();
       ver.disabled = true; msg.hidden = false; msg.className = "s-msg busy"; msg.textContent = t("ai_checking");
-      const r = await invoke("ai_verify", { api_key: typed, request_id: aiRid() }).catch((e) => ({ ok: false, status: "network_error", message: errText(e) }));
+      const r = await invoke("ai_verify", { api_key: typed, request_id: aiRid() }).catch((e) => ({
+        ok: false,
+        status: e && e.code === "timeout" ? "timeout" : "network_error",
+        message: String(e && (e.message || e.message_fa) || errText(e)),
+      }));
       const status = r.ok ? r.data.status : r.status;
       if (r.ok && status === "connected") {
         if (!phone.aiSaveKey(typed)) { msg.className = "s-msg bad"; msg.textContent = t("ai_store_failed"); refresh(); return; }
@@ -1655,7 +1783,7 @@
         toast(t("ai_connected"));
       } else {
         const why = String((r.ok ? r.data.message : r.message) || "");
-        msg.className = "s-msg bad"; msg.textContent = /location is not supported/i.test(why) ? t("ai_err_region") : aiErr(status) + (why ? `\n${why.slice(0, 200)}` : "");   // stays visible: the page is not redrawn
+        msg.className = "s-msg bad"; msg.textContent = aiErrorText({ status, message: why });   // stays visible: the page is not redrawn
         if (aiHasKey()) await setUiPref("android_ai_status", status);
         refresh();
         return;

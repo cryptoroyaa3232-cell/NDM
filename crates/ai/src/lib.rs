@@ -17,6 +17,7 @@ use redact::{clip, redact_url};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -147,9 +148,40 @@ pub struct VerifyResult {
     pub default_model: Option<String>,
 }
 
+struct InFlight {
+    generation: u64,
+    token: CancellationToken,
+}
+
+/// A request owns its cancellation slot. Dropping an older request must never remove a newer request
+/// which happens to use the same request id.
+struct RequestLease<'a> {
+    ai: &'a Ai,
+    id: String,
+    generation: u64,
+    token: CancellationToken,
+}
+
+impl RequestLease<'_> {
+    fn token(&self) -> &CancellationToken {
+        &self.token
+    }
+}
+
+impl Drop for RequestLease<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut requests) = self.ai.inflight.lock()
+            && requests.get(&self.id).is_some_and(|r| r.generation == self.generation)
+        {
+            requests.remove(&self.id);
+        }
+    }
+}
+
 pub struct Ai {
     gemini: Gemini,
-    inflight: Mutex<HashMap<String, CancellationToken>>,
+    inflight: Mutex<HashMap<String, InFlight>>,
+    next_generation: AtomicU64,
 }
 
 fn lang_name(l: &str) -> &'static str {
@@ -277,39 +309,53 @@ fn download_json(d: &DownloadInfo) -> Value {
 
 impl Ai {
     pub fn new(client: gemini::ClientSource, base: Option<String>) -> Self {
-        Self { gemini: Gemini::new(client, base), inflight: Mutex::new(HashMap::new()) }
+        Self {
+            gemini: Gemini::new(client, base),
+            inflight: Mutex::new(HashMap::new()),
+            next_generation: AtomicU64::new(1),
+        }
     }
 
-    fn start(&self, id: &str) -> CancellationToken {
-        let t = CancellationToken::new();
-        if let Ok(mut m) = self.inflight.lock()
-            && let Some(old) = m.insert(id.to_string(), t.clone())
+    fn start(&self, id: &str) -> Result<RequestLease<'_>, AiError> {
+        if !id.is_empty()
+            && (id.len() > 80 || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
         {
-            old.cancel();
+            return Err(AiError::new(AiStatus::BadRequest, "the request id is not valid"));
         }
-        t
-    }
-
-    fn finish(&self, id: &str) {
-        if let Ok(mut m) = self.inflight.lock() {
-            m.remove(id);
+        let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
+        let key = if id.is_empty() { format!("anonymous-{generation}") } else { id.to_string() };
+        let token = CancellationToken::new();
+        let mut requests = self
+            .inflight
+            .lock()
+            .map_err(|_| AiError::new(AiStatus::BadRequest, "the request registry is unavailable"))?;
+        if let Some(old) = requests.insert(key.clone(), InFlight { generation, token: token.clone() }) {
+            old.token.cancel();
         }
+        drop(requests);
+        Ok(RequestLease { ai: self, id: key, generation, token })
     }
 
     /// Stops a request that is still running (the "stop" button).
     pub fn cancel(&self, id: &str) {
-        if let Ok(m) = self.inflight.lock()
-            && let Some(t) = m.get(id)
+        if id.is_empty() || id.len() > 80 {
+            return;
+        }
+        if let Ok(requests) = self.inflight.lock()
+            && let Some(request) = requests.get(id)
         {
-            t.cancel();
+            request.token.cancel();
         }
     }
 
     /// Checks the key by asking Google for the models it may use.
     pub async fn verify(&self, key: &str, request_id: &str) -> VerifyResult {
-        let token = self.start(request_id);
-        let r = self.gemini.list_models(key, &token).await;
-        self.finish(request_id);
+        let lease = match self.start(request_id) {
+            Ok(lease) => lease,
+            Err(e) => return VerifyResult { status: e.status, message: e.message, models: Vec::new(), default_model: None },
+        };
+        let r = self.gemini.list_models(key, lease.token()).await;
+        drop(lease);
         match r {
             Ok(models) => {
                 let default_model = gemini::pick_default(&models);
@@ -328,13 +374,57 @@ impl Ai {
         contents: Vec<Content>,
         schema: Value,
     ) -> Result<Value, AiError> {
-        let token = self.start(rid);
-        let r = self.gemini.generate(&p.api_key, &p.model, system_text, &contents, Some(schema), &token).await;
-        self.finish(rid);
+        let lease = self.start(rid)?;
+        let r = self.gemini.generate(&p.api_key, &p.model, system_text, &contents, Some(schema), lease.token()).await;
+        drop(lease);
         parse_json(&r?)
     }
 
-    /// The assistant. `ctx` is the user's download list, only when they allowed sharing it.
+    
+/// Normalizes chat history before it is sent to Gemini.
+/// Failed UI bubbles are excluded by the caller; consecutive user messages are merged so a retry
+/// does not create an invalid Gemini role sequence.
+fn normalize_history(history: Vec<Msg>) -> Result<Vec<Content>, AiError> {
+    // Collect newest first, then discard oldest turns if the overall prompt budget is reached.
+    let mut recent: Vec<Msg> = history.into_iter().rev().take(20).collect();
+    for message in &mut recent {
+        message.text = clip(&message.text, 2_500);
+    }
+    let mut total_chars: usize = recent.iter().map(|m| m.text.chars().count()).sum();
+    while total_chars > 18_000 {
+        let Some(oldest) = recent.pop() else { break };
+        total_chars = total_chars.saturating_sub(oldest.text.chars().count());
+    }
+    recent.reverse();
+    let mut contents: Vec<Content> = Vec::new();
+    for message in recent {
+        if message.role != "user" && message.role != "model" {
+            continue;
+        }
+        let text = message.text;
+        if text.trim().is_empty() {
+            continue;
+        }
+        let role = if message.role == "model" { "model" } else { "user" };
+        if contents.is_empty() && role != "user" {
+            continue;
+        }
+        if let Some(last) = contents.last_mut()
+            && last.role == role
+        {
+            last.text.push_str("\n\n");
+            last.text.push_str(&text);
+        } else {
+            contents.push(Content { role, text });
+        }
+    }
+    if contents.last().is_none_or(|message| message.role != "user") {
+        return Err(AiError::new(AiStatus::BadRequest, "there is no new question to answer"));
+    }
+    Ok(contents)
+}
+
+/// The assistant. `ctx` is the user's download list, only when they allowed sharing it.
     pub async fn chat(
         &self,
         p: &Params,
@@ -342,17 +432,7 @@ impl Ai {
         history: Vec<Msg>,
         ctx: Option<Context>,
     ) -> Result<ChatReply, AiError> {
-        let mut contents: Vec<Content> = history
-            .iter()
-            .rev()
-            .take(20)
-            .rev()
-            .filter(|m| !m.text.trim().is_empty())
-            .map(|m| Content { role: if m.role == "model" { "model" } else { "user" }, text: clip(&m.text, 2000) })
-            .collect();
-        if contents.last().is_none_or(|c| c.role != "user") {
-            return Err(AiError::new(AiStatus::BadRequest, "there is no question to answer"));
-        }
+        let mut contents = normalize_history(history)?;
         let mut known = HashSet::new();
         if let Some(c) = &ctx {
             let list: Vec<Value> = c.downloads.iter().take(60).map(download_json).collect();
@@ -369,7 +449,7 @@ impl Ai {
         };
         let schema = json!({ "type": "OBJECT", "properties": { "reply": s_str("The answer for the user"), "actions": action_schema() }, "required": ["reply"] });
         let v = self.ask(p, rid, &system(&p.lang, task), contents, schema).await?;
-        let reply = v["reply"].as_str().unwrap_or("").trim().to_string();
+        let reply = clip(v["reply"].as_str().unwrap_or("").trim(), 4_000);
         if reply.is_empty() {
             return Err(AiError::new(AiStatus::BadAnswer, "the answer was empty"));
         }
@@ -462,6 +542,35 @@ impl Ai {
                 })
             })
             .collect())
+    }
+}
+
+
+#[cfg(test)]
+mod request_lifecycle_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn dropping_an_old_request_does_not_remove_its_replacement() {
+        nova_download_core::init_tls();
+        let ai = Ai::new(Arc::new(reqwest::Client::new), None);
+        let old = ai.start("same-id").unwrap();
+        let newer = ai.start("same-id").unwrap();
+        assert!(old.token().is_cancelled());
+        drop(old);
+        ai.cancel("same-id");
+        assert!(newer.token().is_cancelled(), "the newer registration must still be present");
+    }
+
+    #[test]
+    fn request_ids_are_bounded_but_internal_calls_can_omit_them() {
+        nova_download_core::init_tls();
+        let ai = Ai::new(Arc::new(reqwest::Client::new), None);
+        assert!(ai.start("").is_ok());
+        assert!(ai.start("valid_id-12").is_ok());
+        assert!(ai.start("not/valid").is_err());
+        assert!(ai.start(&"x".repeat(81)).is_err());
     }
 }
 

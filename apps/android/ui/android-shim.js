@@ -32,11 +32,21 @@
     if (!host) return Promise.reject(fail("no_host", "The app bridge is missing", "پل برنامه در دسترس نیست"));
     return new Promise((resolve, reject) => {
       const id = String(++seq);
-      calls.set(id, { resolve, reject, cmd });
+      const timeoutMs = cmd === "ai_verify" ? 45_000 : cmd === "ai_cancel" ? 8_000 : cmd.startsWith("ai_") ? 135_000 : 0;
+      const call = { resolve, reject, cmd, timer: 0 };
+      calls.set(id, call);
+      if (timeoutMs) {
+        call.timer = window.setTimeout(() => {
+          if (!calls.has(id)) return;
+          calls.delete(id);
+          reject(fail("timeout", "The AI request exceeded its UI deadline", "پاسخ هوش مصنوعی در مهلت مقرر نرسید"));
+        }, timeoutMs);
+      }
       try {
         host.invoke(id, cmd, JSON.stringify(args ?? null));
       } catch (e) {
         calls.delete(id);
+        if (call.timer) window.clearTimeout(call.timer);
         reject(fail("bridge", String(e)));
       }
     });
@@ -92,6 +102,7 @@
       const c = calls.get(id);
       if (!c) return;
       calls.delete(id);
+      if (c.timer) window.clearTimeout(c.timer);
       let v = null;
       try { v = json ? JSON.parse(json) : null; } catch { v = null; }
       if (!ok) return c.reject(v || fail("error", "The command failed"));

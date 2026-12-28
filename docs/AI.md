@@ -10,7 +10,7 @@ costs belong to the user's Google account. Everything works without it.
 2. Get a key from <https://aistudio.google.com/api-keys>, tick the cost notice, paste it, press **Verify & Connect**.
 3. The model list is read from Google (new models appear by themselves); the newest "flash" model is preselected.
 
-States shown: Not configured, Connected, Invalid key, Quota exceeded, Network error, Service unavailable.
+States shown: Not configured, Connected, Invalid key, Permission denied, Region restricted, Quota exceeded, Network error, Service unavailable, Model unavailable and Timeout. Failed chat turns remain visible with a redacted diagnostic detail and can be retried without losing earlier messages.
 
 ## Where the key lives
 
@@ -43,6 +43,8 @@ Only what the feature needs, and only after the user asks:
 
 ## Code
 
-* `crates/ai` — the Gemini client, prompts/schemas, redaction, local risk checks, duplicates, key vault trait.
+* `crates/ai` — the Gemini client, prompts/schemas, redaction, local risk checks, local duplicate detection and a generation-safe cancellable request registry.
+* The shared AI bridge applies operation deadlines; Android's native guard validates cancellation request IDs, and the WebView bridge expires orphaned calls instead of leaving an endless spinner.
+* Chat history retains visible error bubbles, retries the failed user turn, merges adjacent same-role messages before sending to Gemini and never sends error text as a model response.
 * `crates/app-core/src/ai_bridge.rs` — the `ai_*` commands shared by both apps.
 * Windows: `apps/desktop/src-tauri/src/ai.rs` (+ `src/ai.js`). Android: `SecureStore.kt` (+ screens in `ui/`).

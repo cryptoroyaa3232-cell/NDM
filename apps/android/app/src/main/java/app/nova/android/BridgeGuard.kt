@@ -122,6 +122,7 @@ object BridgeGuard {
     )
 
     private val AI = listOf(opt("api_key", Ty.Str(512)))
+    private val AI_CANCEL = listOf(req("request_id", Ty.Id))
 
     /** The complete list. Anything not here does not exist. */
     private val COMMANDS: List<Spec> = listOf(
@@ -155,7 +156,7 @@ object BridgeGuard {
         page("ai_link", Args.Bounded(AI)),
         page("ai_task", Args.Bounded(AI)),
         page("ai_categorize", Args.Bounded(AI)),
-        page("ai_cancel", Args.None),
+        page("ai_cancel", Args.Fields(AI_CANCEL)),
         page("ai_duplicates", Args.Bounded(emptyList())),
         page("ai_link_signals", Args.Bounded(emptyList())),
         // Kotlin only: hands the proxy password from the Keystore to the core's memory.

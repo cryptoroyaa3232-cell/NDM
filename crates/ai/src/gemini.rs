@@ -159,7 +159,17 @@ fn answer_text(body: &str) -> Result<String, AiError> {
     if let Some(reason) = v["promptFeedback"]["blockReason"].as_str() {
         return Err(AiError::new(AiStatus::BadAnswer, format!("the request was blocked ({reason})")));
     }
-    let parts = v["candidates"][0]["content"]["parts"].as_array();
+    let candidate = &v["candidates"][0];
+    match candidate["finishReason"].as_str().unwrap_or("") {
+        "MAX_TOKENS" => {
+            return Err(AiError::new(AiStatus::BadAnswer, "the answer reached the model output limit; ask a shorter question"));
+        }
+        "SAFETY" | "RECITATION" => {
+            return Err(AiError::new(AiStatus::BadAnswer, "the model could not provide this answer"));
+        }
+        _ => {}
+    }
+    let parts = candidate["content"]["parts"].as_array();
     let text: String =
         parts.map(|p| p.iter().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().join("")).unwrap_or_default();
     if text.trim().is_empty() {
@@ -220,6 +230,10 @@ mod tests {
             AiStatus::BadAnswer
         );
         assert!(answer_text(r#"{"candidates":[{"content":{"parts":[]}}]}"#).is_err());
+        assert_eq!(
+            answer_text(r#"{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[]}}]}"#).unwrap_err().status,
+            AiStatus::BadAnswer
+        );
         assert_eq!(
             answer_text(r#"{"candidates":[{"content":{"parts":[{"text":"hi "},{"text":"there"}]}}]}"#).unwrap(),
             "hi there"

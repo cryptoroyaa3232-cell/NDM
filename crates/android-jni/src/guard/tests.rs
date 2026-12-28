@@ -52,7 +52,8 @@ fn every_page_command_accepts_its_normal_arguments() {
     ok("10", "ai_verify", json!({ "api_key": "k".repeat(30), "request_id": "r1" }));
     ok("10", "ai_chat", json!({ "model": "m", "history": [{ "role": "user", "text": "hi" }], "context": { "a": 1 } }));
     ok("10", "ai_link_signals", json!({ "url": "https://10.0.0.5/x.exe" }));
-    ok("10", "ai_cancel", Value::Null);
+    ok("10", "ai_cancel", json!({ "request_id": "r1" }));
+    assert_eq!("bad_arguments", refused("10", "ai_cancel", "{}"));
 }
 
 #[test]

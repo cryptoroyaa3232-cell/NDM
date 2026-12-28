@@ -11,6 +11,8 @@ pub enum AiStatus {
     QuotaExceeded,
     NetworkError,
     ServiceUnavailable,
+    PermissionDenied,
+    RegionRestricted,
     ModelUnavailable,
     Timeout,
     Cancelled,
@@ -45,9 +47,21 @@ pub fn from_http(code: u16, body: &str) -> AiError {
     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
     let status_text = v["error"]["status"].as_str().unwrap_or("");
     let message = v["error"]["message"].as_str().unwrap_or("").to_string();
-    let key_problem = message.to_ascii_lowercase().contains("api key") || body.contains("API_KEY_INVALID");
+    let lower = message.to_ascii_lowercase();
+    let key_problem = lower.contains("api key") || body.contains("API_KEY_INVALID");
+    let region_problem = [
+        "location is not supported",
+        "not available in your country",
+        "not available in this region",
+        "region is not supported",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase));
     let status = match code {
-        401 | 403 => AiStatus::InvalidKey,
+        401 => AiStatus::InvalidKey,
+        403 if region_problem => AiStatus::RegionRestricted,
+        403 if key_problem => AiStatus::InvalidKey,
+        403 => AiStatus::PermissionDenied,
         400 if key_problem => AiStatus::InvalidKey,
         429 => AiStatus::QuotaExceeded,
         404 => AiStatus::ModelUnavailable,

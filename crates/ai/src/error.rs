@@ -64,10 +64,24 @@ pub fn from_transport(e: &reqwest::Error) -> AiError {
     if e.is_timeout() {
         AiError::new(AiStatus::Timeout, "the request took too long")
     } else {
-        // Preserve the transport diagnostic without exposing the request URL.
-        // The API key is sent in a header; URL redaction is still applied defensively.
+        // Keep the nested OS/TLS/DNS cause: reqwest's top-level Display often says only
+        // "error sending request", which is not enough to diagnose a mobile connection.
+        // The API key is a header and is never included in this error chain.
         let kind = if e.is_connect() { "could not connect" } else { "network error" };
         let mut detail = e.to_string();
+        let mut source = std::error::Error::source(e);
+        let mut causes = Vec::new();
+        while let Some(cause) = source {
+            let text = cause.to_string();
+            if !text.is_empty() && !causes.contains(&text) {
+                causes.push(text);
+            }
+            source = std::error::Error::source(cause);
+        }
+        if !causes.is_empty() {
+            detail.push_str(": ");
+            detail.push_str(&causes.join(": "));
+        }
         if let Some(url) = e.url() {
             detail = detail.replace(url.as_str(), "[URL redacted]");
         }

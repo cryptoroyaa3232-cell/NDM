@@ -132,7 +132,24 @@ impl Gemini {
                 .post(&url)
                 .header("content-type", "application/json")
                 .body(bytes.clone());
-            let (code, text) = self.send(req, key, GENERATE_TIMEOUT, cancel).await?;
+            let (code, text) = match self.send(req, key, GENERATE_TIMEOUT, cancel).await {
+                Ok(response) => response,
+                Err(e)
+                    if attempt < MAX_503_RETRIES
+                        && matches!(e.status, AiStatus::NetworkError | AiStatus::Timeout) =>
+                {
+                    // A broken TCP/TLS connection or a transient timeout may recover on a fresh socket.
+                    let delay = Duration::from_secs(1_u64 << attempt);
+                    tokio::select! {
+                        () = tokio::time::sleep(delay) => {},
+                        () = cancel.cancelled() => {
+                            return Err(AiError::new(AiStatus::Cancelled, "stopped"));
+                        }
+                    }
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
             if code == 200 {
                 return answer_text(&text);
             }

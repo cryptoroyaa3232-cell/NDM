@@ -1714,7 +1714,7 @@ const aiRequestHistory = (history) => {
       <div class="ai-context">${icon("shield-check")}<span>${esc(t(aiShare() ? "ai_chat_shared" : "ai_chat_private"))}</span></div>
       <div id="ai-log" class="ai-log"></div>
       <div id="ai-busy" class="s-msg busy ai-busy" hidden><span class="ring-spin sm"></span> ${esc(t("ai_thinking"))} <button type="button" class="btn ghost sm" id="ai-stop">${esc(t("ai_stop"))}</button></div>
-      <div class="ai-in"><textarea id="ai-text" rows="1" dir="auto" placeholder="${esc(t("ai_ph"))}"></textarea><button type="button" class="round sm primary" id="ai-send" aria-label="${esc(t("ai_send"))}">${icon("send")}</button></div>
+      <div class="ai-in"><textarea id="ai-text" rows="1" dir="auto" enterkeyhint="send" autocomplete="off" autocapitalize="sentences" placeholder="${esc(t("ai_ph"))}"></textarea><button type="button" class="round primary" id="ai-send" aria-label="${esc(t("ai_send"))}" title="${esc(t("ai_send"))}">${icon("send")}</button></div>
       <p class="note dim ai-note">${esc(aiShare() ? t("ai_note_shared") : t("ai_note_private"))}</p>`, {
         cls: "tall chat",
         onClose: () => {
@@ -1843,7 +1843,7 @@ const aiRequestHistory = (history) => {
     sendButton.onclick = submit;
     input.addEventListener("input", resizeInput);
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();
         submit();
       }

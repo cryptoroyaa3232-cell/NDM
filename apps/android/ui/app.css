@@ -343,15 +343,55 @@ textarea { inline-size: 100%; block-size: auto; padding: 12px 14px; resize: none
 .sg-f { font-size: 12px; color: var(--ink-3); flex: 1; }
 .ring-spin.sm { inline-size: 16px; block-size: 16px; border-width: 2px; display: inline-block; vertical-align: middle; }
 .btn.sm { min-block-size: 32px; padding: 0 12px; font-size: 13px; }
-.sheet.chat { max-block-size: 94%; min-block-size: min(80dvh, 760px); display: flex; flex-direction: column; overflow: hidden; }
-.sheet.chat .ai-head { flex: none; gap: 10px; padding-block: 4px 10px; border-block-end: 1px solid var(--line); }
-.ai-head-main { display: flex; flex-direction: column; min-inline-size: 0; gap: 2px; }
+.sheet.chat {
+  max-block-size: 94dvh;
+  min-block-size: min(80dvh, 760px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sheet.chat > .grip { flex: none; }
+.sheet.chat > .sheet-body {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-block-size: 0;
+  inline-size: 100%;
+  overflow: hidden;
+}
+.sheet.chat .ai-head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding-block: 4px 10px;
+  border-block-end: 1px solid var(--line);
+}
+.ai-head-main {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  gap: 2px 8px;
+}
 .ai-head-main .s-title { margin: 0; }
 .ai-model-line { color: var(--ink-3); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ai-head-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.ai-head-actions { display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 6px; flex: none; }
 .ai-head-actions .btn { min-block-size: 36px; padding-inline: 10px; font-size: 12px; }
 .sheet.chat .ai-context { flex: none; display: flex; align-items: center; gap: 6px; min-block-size: 32px; padding-block: 5px; color: var(--ink-3); font-size: 11.5px; }
-.sheet.chat .ai-log { flex: 1 1 auto; min-block-size: 80px; max-block-size: none; overflow-y: auto; overscroll-behavior: contain; padding: 10px 2px; }
+.sheet.chat .ai-context span { min-inline-size: 0; overflow-wrap: anywhere; }
+.sheet.chat .ai-log {
+  flex: 1 1 0;
+  min-block-size: 84px;
+  max-block-size: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 2px;
+}
 .ai-empty { display: flex; flex-direction: column; gap: 12px; padding: 14px 4px; }
 .ai-empty-title { font-size: 16px; font-weight: 750; line-height: 1.5; }
 .ai-quick-list { display: flex; flex-direction: column; gap: 7px; }
@@ -362,9 +402,39 @@ textarea { inline-size: 100%; block-size: auto; padding: 12px 14px; resize: none
 .ai-followups-label { font-size: 11px; font-weight: 700; color: var(--ink-3); }
 .ai-followup { inline-size: 100%; justify-content: flex-start; text-align: start; white-space: normal; font-size: 12px; line-height: 1.45; padding: 7px 10px; min-block-size: 34px; }
 .sheet.chat .ai-busy { flex: none; margin-block: 4px; }
-.sheet.chat .ai-in { flex: none; align-items: flex-end; padding-block: 7px 2px; border-block-start: 1px solid var(--line); }
-.sheet.chat .ai-in textarea { min-block-size: 44px; max-block-size: 132px; line-height: 1.45; overflow-y: auto; resize: none; }
+.sheet.chat .ai-in {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 8px;
+  padding-block: 7px 2px;
+  border-block-start: 1px solid var(--line);
+}
+.sheet.chat .ai-in textarea {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  min-block-size: 48px;
+  max-block-size: 132px;
+  block-size: 48px;
+  line-height: 1.45;
+  overflow-y: auto;
+  resize: none;
+}
+.sheet.chat .ai-in #ai-send {
+  inline-size: 48px;
+  block-size: 48px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  touch-action: manipulation;
+}
+.sheet.chat .ai-in #ai-send svg.i { inline-size: 22px; block-size: 22px; stroke-width: 2.1; }
 .sheet.chat .ai-note { flex: none; margin: 3px 0 0; }
+@media (max-height: 520px) {
+  .sheet.chat { min-block-size: 0; }
+  .sheet.chat .ai-context, .sheet.chat .ai-note { display: none; }
+  .sheet.chat .ai-log { min-block-size: 48px; }
+}
 .ai-history-list { display: flex; flex-direction: column; gap: 8px; max-block-size: 68vh; overflow-y: auto; }
 .ai-history-item { width: 100%; display: flex; flex-direction: column; align-items: stretch; gap: 5px; padding: 12px 13px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); text-align: start; }
 .ai-history-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

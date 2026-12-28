@@ -135,8 +135,7 @@ impl Gemini {
             let (code, text) = match self.send(req, key, GENERATE_TIMEOUT, cancel).await {
                 Ok(response) => response,
                 Err(e)
-                    if attempt < MAX_503_RETRIES
-                        && matches!(e.status, AiStatus::NetworkError | AiStatus::Timeout) =>
+                    if attempt < MAX_503_RETRIES && matches!(e.status, AiStatus::NetworkError | AiStatus::Timeout) =>
                 {
                     // A broken TCP/TLS connection or a transient timeout may recover on a fresh socket.
                     let delay = Duration::from_secs(1_u64 << attempt);

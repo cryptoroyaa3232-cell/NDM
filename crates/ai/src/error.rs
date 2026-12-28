@@ -64,11 +64,18 @@ pub fn from_transport(e: &reqwest::Error) -> AiError {
     if e.is_timeout() {
         AiError::new(AiStatus::Timeout, "the request took too long")
     } else {
-        // Keep the underlying transport cause so Android can distinguish DNS, TLS and socket failures.
-        // Strip the URL first; the API key is sent only in a header and must never appear in diagnostics.
+        // Preserve the transport diagnostic without exposing the request URL.
+        // The API key is sent in a header; URL redaction is still applied defensively.
         let kind = if e.is_connect() { "could not connect" } else { "network error" };
-        let detail = e.without_url().to_string();
-        let message = if detail.is_empty() { kind.to_string() } else { format!("{kind}: {detail}") };
+        let mut detail = e.to_string();
+        if let Some(url) = e.url() {
+            detail = detail.replace(url.as_str(), "[URL redacted]");
+        }
+        let message = if detail.is_empty() || detail == kind {
+            kind.to_string()
+        } else {
+            format!("{kind}: {detail}")
+        };
         AiError::new(AiStatus::NetworkError, message)
     }
 }

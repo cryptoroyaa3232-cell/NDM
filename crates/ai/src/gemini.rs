@@ -123,14 +123,34 @@ impl Gemini {
         let bytes = serde_json::to_vec(&body)
             .map_err(|_| AiError::new(AiStatus::BadRequest, "the request could not be built"))?;
         let url = format!("{}/models/{}:generateContent", self.base, model);
-        let req = (self.client)().post(url).header("content-type", "application/json").body(bytes);
-        let (code, text) = self.send(req, key, GENERATE_TIMEOUT, cancel).await?;
-        if code != 200 {
+        // Google may temporarily return 503 when the selected model pool is saturated.
+        // Retry only that transient capacity error, with a small bounded exponential backoff.
+        // Rebuild the request each time because reqwest::RequestBuilder is consumed by send().
+        const MAX_503_RETRIES: u32 = 3;
+        for attempt in 0..=MAX_503_RETRIES {
+            let req = (self.client)()
+                .post(&url)
+                .header("content-type", "application/json")
+                .body(bytes.clone());
+            let (code, text) = self.send(req, key, GENERATE_TIMEOUT, cancel).await?;
+            if code == 200 {
+                return answer_text(&text);
+            }
+            if code == 503 && attempt < MAX_503_RETRIES {
+                let delay = Duration::from_secs(1_u64 << attempt);
+                tokio::select! {
+                    () = tokio::time::sleep(delay) => {},
+                    () = cancel.cancelled() => {
+                        return Err(AiError::new(AiStatus::Cancelled, "stopped"));
+                    }
+                }
+                continue;
+            }
             let mut e = from_http(code, &text);
             e.message = scrub(&e.message, key);
             return Err(e);
         }
-        answer_text(&text)
+        Err(AiError::new(AiStatus::ServiceUnavailable, "the model is temporarily overloaded; try again shortly"))
     }
 }
 

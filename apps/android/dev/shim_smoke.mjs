@@ -52,7 +52,10 @@ const engine = {
   grab_forget: () => null, grab_cancel: () => null,
   ai_verify: ({ api_key }) => (api_key === 'AIzaGOODKEY1234567' ? { ok: true, data: { status: 'connected', message: '', models: [{ id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash' }, { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' }], default_model: 'gemini-3.5-flash' } } : { ok: true, data: { status: 'invalid_key', message: 'bad', models: [], default_model: null } }),
   ai_chat: ({ history }) => {
-    if (log.aiFailure) return { ok: false, status: 'timeout', message: 'simulated AI timeout' };
+    if (log.aiFailure) {
+      log.aiFailureCount = (log.aiFailureCount || 0) + 1;
+      return { ok: false, status: 'timeout', message: 'simulated AI timeout ' + log.aiFailureCount };
+    }
     return { ok: true, data: { reply: 'Answer to: ' + history[history.length - 1].text, actions: [{ kind: 'pause', id: 't1', value: null, label: 'Pause the video' }] } };
   },
   ai_link: () => ({ ok: true, data: { kind: 'video', suggested_name: 'Film.mkv', category: 'video', folder: 'Movies', risk: 'low', reasons: ['looks like a movie'], note: 'fine', local_signals: [] } }),
@@ -405,10 +408,9 @@ T.goTab('queue', { animate: false });
   // Errors remain visible, are excluded from the next API history, and retry repeats the failed user turn.
   log.aiFailure = true;
   $('#ai-text').value = 'سلام'; $('#ai-send').click(); await wait(450);
-  check($('#ai-log').textContent.includes('simulated AI timeout'), 'a chat failure shows its diagnostic detail');
-  const errorCount = $('#ai-log .err').length;
+  check($('#ai-log').textContent.includes('simulated AI timeout 1'), 'a chat failure shows its diagnostic detail');
   $('#ai-text').value = 'سلام دوباره'; $('#ai-send').click(); await wait(450);
-  check($('#ai-log .err').length === errorCount + 1 && $('#ai-log').textContent.includes('simulated AI timeout'), 'a later message does not erase earlier errors');
+  check($('#ai-log').textContent.includes('simulated AI timeout 1') && $('#ai-log').textContent.includes('simulated AI timeout 2'), 'a later message does not erase earlier errors');
   const lastHistory = aiCalls('ai_chat').at(-1)[1].history;
   check(!JSON.stringify(lastHistory).includes('simulated AI timeout'), 'error bubbles are not sent back as model messages');
   check(lastHistory.length === 3 && lastHistory[0].text === 'why did it stop?' && lastHistory[1].role === 'model' && lastHistory[2].text === 'سلام دوباره', 'unanswered older user turns are retained visually but not resent');

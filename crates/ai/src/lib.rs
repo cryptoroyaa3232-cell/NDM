@@ -317,7 +317,8 @@ impl Ai {
     }
 
     fn start(&self, id: &str) -> Result<RequestLease<'_>, AiError> {
-        if !id.is_empty() && (id.len() > 80 || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))) {
+        if !id.is_empty() && (id.len() > 80 || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
+        {
             return Err(AiError::new(AiStatus::BadRequest, "the request id is not valid"));
         }
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
@@ -351,12 +352,7 @@ impl Ai {
         let lease = match self.start(request_id) {
             Ok(lease) => lease,
             Err(e) => {
-                return VerifyResult {
-                    status: e.status,
-                    message: e.message,
-                    models: Vec::new(),
-                    default_model: None,
-                };
+                return VerifyResult { status: e.status, message: e.message, models: Vec::new(), default_model: None };
             }
         };
         let r = self.gemini.list_models(key, lease.token()).await;
@@ -385,7 +381,6 @@ impl Ai {
         parse_json(&r?)
     }
 
-    
     /// Normalizes chat history before it is sent to Gemini.
     /// Failed UI bubbles are excluded by the caller; consecutive user messages are merged so a retry
     /// does not create an invalid Gemini role sequence.
@@ -429,7 +424,7 @@ impl Ai {
         Ok(contents)
     }
 
-/// The assistant. `ctx` is the user's download list, only when they allowed sharing it.
+    /// The assistant. `ctx` is the user's download list, only when they allowed sharing it.
     pub async fn chat(
         &self,
         p: &Params,

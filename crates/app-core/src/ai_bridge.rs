@@ -173,8 +173,9 @@ mod tests {
         let a = ai();
         let r = command(&a, "ai_cancel", json!({ "request_id": "r123" })).await.unwrap();
         assert_eq!(r["ok"], true);
-        let bad = command(&a, "ai_cancel", json!({})).await.unwrap();
-        assert_eq!(bad["status"], "bad_request");
+        let empty = command(&a, "ai_cancel", json!({})).await.unwrap();
+        assert_eq!(empty["ok"], true);
+        assert_eq!(empty["data"], Value::Null, "an empty request id is a safe no-op at the shared bridge");
     }
 
     #[tokio::test]
